@@ -1141,35 +1141,63 @@
 
   // ------------------------------------------------------------ rules
 
+  // Casey: "even when I'm putting in the new rules, it's clunky." The notes were one
+  // wall of text, the editor hid behind a small disclosure with a three-line box,
+  // and the history said why but never what changed. Now: numbers up top, notes
+  // read as a list, one obvious Edit button, a box that grows with the text, and
+  // each version says what it actually changed.
+  function noteGroups(text) {
+    return String(text || "").split(/\n\s*\n/).map((para) => {
+      const head = para.match(/^\s*([A-Z][^:.\n]{2,40}):\s*/);
+      const body = head ? para.slice(head[0].length) : para;
+      const items = body.split(/(?<=\.)\s+(?=[A-Z])/).map((x) => x.trim()).filter(Boolean).map((x) => x[0].toUpperCase() + x.slice(1));
+      return { title: head ? head[1] : "", items };
+    }).filter((g) => g.items.length);
+  }
+
+  function ruleChanges(h, prev) {
+    if (!prev) return ["First version"];
+    const out = [];
+    if (h.max_per_trade !== prev.max_per_trade) out.push(`Most per trade ${money(prev.max_per_trade)} to ${money(h.max_per_trade)}`);
+    if (h.daily_trigger !== prev.daily_trigger) out.push(`Daily stop ${money(prev.daily_trigger)} to ${money(h.daily_trigger)}`);
+    if (h.max_positions !== prev.max_positions) out.push(`Positions ${prev.max_positions} to ${h.max_positions}`);
+    if (h.instruments !== prev.instruments) out.push(`What may be traded: ${h.instruments}`);
+    if ((h.notes || "") !== (prev.notes || "")) out.push("Written rules changed");
+    return out.length ? out : ["No change to the rules themselves"];
+  }
+
   function renderRules() {
     const r = S.rules.current;
-    return `<section class="section"><h2>Your rules, version ${r.version}</h2>
-      <p class="sub">Only you can change these. The hub refuses any plan bigger than your per-trade amount.</p>
-      <ul class="rule-lines">
-        <li><strong>${esc(money(r.max_per_trade))}</strong> at most in any one trade<span class="note">Keeps any single mistake small.</span></li>
-        <li><strong>${esc(money(r.daily_trigger))}</strong> down on the day means no new orders until tomorrow<span class="note">Your ${term("daily stop")}. Checked when an AI looks, not every second.</span></li>
-        <li><strong>${r.max_positions}</strong> positions at most at one time<span class="note">Counts everything you already hold.</span></li>
-        <li><strong>${esc(r.instruments)}</strong><span class="note">What may be traded.</span></li>
-        ${r.notes ? `<li>${esc(r.notes)}</li>` : ""}
-      </ul>
-      <details class="gloss"><summary>Change the rules</summary>
-        <form id="rules-form" class="formgrid">
-          <div class="pair">
-            <div><label for="r-max">Most per trade ($)</label><input id="r-max" name="max_per_trade" type="number" inputmode="decimal" min="1" step="1" value="${r.max_per_trade}" required></div>
-            <div><label for="r-day">Daily stop ($)</label><input id="r-day" name="daily_trigger" type="number" inputmode="decimal" min="1" step="1" value="${r.daily_trigger}" required></div>
-          </div>
-          <div class="pair">
-            <div><label for="r-pos">Positions at once</label><input id="r-pos" name="max_positions" type="number" inputmode="numeric" min="1" step="1" value="${r.max_positions}" required></div>
-            <div><label for="r-inst">What may be traded</label><input id="r-inst" name="instruments" type="text" value="${esc(r.instruments)}" required></div>
-          </div>
-          <div><label for="r-notes">Other rules, in your words</label><textarea id="r-notes" name="notes" rows="3">${esc(r.notes || "")}</textarea></div>
-          <div><label for="r-why">Why are you changing them?</label><input id="r-why" name="change_note" type="text" placeholder="One line, kept in the history" required></div>
-          <div><button class="btn primary" type="submit">Save as version ${r.version + 1}</button></div>
-        </form>
-      </details>
+    const groups = noteGroups(r.notes);
+    const hist = S.rules.history;
+    return `<section class="section rules-top"><div class="rules-head"><h2>Your rules</h2><span class="quiet">Version ${r.version}, ${esc(clock(r.created_at))}</span></div>
+      <p class="sub">Only you can change these.</p>
+      <div class="rule-tiles">
+        <div class="rule-tile"><strong>${esc(money(r.max_per_trade))}</strong><span>most in one trade</span></div>
+        <div class="rule-tile"><strong>${esc(money(r.daily_trigger))}</strong><span>down on the day, then no new orders</span></div>
+        <div class="rule-tile"><strong>${esc(r.max_positions)}</strong><span>positions at once</span></div>
+        <div class="rule-tile wide"><strong>${esc(r.instruments)}</strong><span>what may be traded</span></div>
+      </div>
+      ${groups.map((g) => `<div class="rule-group">${g.title ? `<h3>${esc(g.title)}</h3>` : ""}<ul class="rule-list">${g.items.map((i) => `<li>${esc(i)}</li>`).join("")}</ul></div>`).join("")}
+      <button type="button" class="btn primary rules-edit" data-rules-edit aria-expanded="false" aria-controls="rules-editor">Edit rules</button>
+      <form id="rules-form" class="formgrid rules-editor" hidden>
+        <div class="pair">
+          <div><label for="r-max">Most per trade ($)</label><input id="r-max" name="max_per_trade" type="number" inputmode="decimal" min="1" step="1" value="${r.max_per_trade}" required></div>
+          <div><label for="r-day">Daily stop ($)</label><input id="r-day" name="daily_trigger" type="number" inputmode="decimal" min="1" step="1" value="${r.daily_trigger}" required></div>
+        </div>
+        <div class="pair">
+          <div><label for="r-pos">Positions at once</label><input id="r-pos" name="max_positions" type="number" inputmode="numeric" min="1" step="1" value="${r.max_positions}" required></div>
+          <div><label for="r-inst">What may be traded</label><input id="r-inst" name="instruments" type="text" value="${esc(r.instruments)}" required></div>
+        </div>
+        <div><label for="r-notes">Written rules</label><p class="hint">One rule per sentence. Leave a blank line to start a new group, and start it with a name and a colon, like "Learning trades:".</p><textarea id="r-notes" name="notes" rows="10" data-autogrow>${esc(r.notes || "")}</textarea></div>
+        <div><label for="r-why">Why the change? (optional)</label><input id="r-why" name="change_note" type="text" placeholder="Kept in the history"></div>
+        <div class="rules-actions"><button class="btn primary" type="submit">Save as version ${r.version + 1}</button><button class="btn" type="button" data-rules-cancel>Cancel</button></div>
+      </form>
     </section>
     <section class="section"><h2>How the rules have changed</h2>
-      <ul class="history-list">${S.rules.history.map((h) => `<li><strong>Version ${h.version}</strong> <span class="quiet">${esc(clock(h.created_at))}</span><br>${esc(h.change_note)}</li>`).join("")}</ul>
+      <ul class="history-list">${hist.map((h, i) => `<li><strong>Version ${h.version}</strong> <span class="quiet">${esc(clock(h.created_at))}</span>
+        <ul class="change-list">${ruleChanges(h, hist[i + 1]).map((c) => `<li>${esc(c)}</li>`).join("")}</ul>
+        ${h.change_note ? `<p class="quiet">Why: ${esc(h.change_note)}</p>` : ""}</li>`).join("")}</ul>
     </section>
     <section class="section"><h2>Words used here</h2>
       ${Object.values(GLOSSARY).map(([title, text]) => `<details class="gloss"><summary>${esc(title)}</summary><p>${esc(text)}</p></details>`).join("")}
@@ -1743,6 +1771,14 @@
   view.addEventListener("click", async (e) => {
     const t = e.target.closest("button, a");
     if (!t) return;
+    if (t.hasAttribute("data-rules-edit") || t.hasAttribute("data-rules-cancel")) {
+      const form = $("#rules-form"), edit = $("[data-rules-edit]");
+      const open = t.hasAttribute("data-rules-edit");
+      if (!open) form.reset();
+      form.hidden = !open; edit.hidden = open; edit.setAttribute("aria-expanded", String(open));
+      if (open) { growNotes(); $("#r-max").focus(); }
+      return;
+    }
     if (t.dataset.discardJobDraft) {
       const form = t.closest("form");
       form.reset(); delete form.dataset.retryKey;
@@ -1961,6 +1997,7 @@
       return;
     }
     if (form.id === "rules-form") {
+      if (!String(data.change_note || "").trim()) data.change_note = "Updated on the rules page";
       button.disabled = true;
       return act(() => api("/api/rules", data), "Rules saved as a new version");
     }
@@ -1975,7 +2012,14 @@
     if (e.target.id === "job-status") { jobStatus = e.target.value; render(true); }
   });
 
+  function growNotes() {
+    const el = $("#r-notes");
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = Math.max(el.scrollHeight + 4, 160) + "px";
+  }
   view.addEventListener("input", (e) => {
+    if (e.target.matches("[data-autogrow]")) growNotes();
     if (e.target.matches("#composer textarea")) {
       e.target.style.height = "auto";
       e.target.style.height = Math.min(e.target.scrollHeight, window.innerHeight * 0.4) + "px";

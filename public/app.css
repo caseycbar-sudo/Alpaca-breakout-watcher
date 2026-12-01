@@ -1012,3 +1012,23 @@ label { font-size:12px; color:#b0c4d5; }
 }
 .deck-lanes.tight .lane-count { font-size:16px; font-weight:700; }
 .deck-lanes.tight .lane-label { font-size:13px; color:var(--t2); }
+
+/* rules page (Casey: "clunky") */
+.rules-head { display:flex; align-items:baseline; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+.rule-tiles { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin:14px 0 6px; }
+.rule-tile { border:1px solid var(--line); border-radius:12px; padding:12px 14px; display:flex; flex-direction:column; gap:4px; }
+.rule-tile strong { font-size:24px; line-height:1.1; font-variant-numeric:tabular-nums; }
+.rule-tile span { font-size:14px; color:var(--drift); }
+.rule-tile.wide { grid-column:1 / -1; }
+.rule-tile.wide strong { font-size:18px; }
+.rule-group { margin-top:16px; }
+.rule-group h3 { font-size:16px; margin:0 0 6px; }
+.rule-list { margin:0; padding-left:20px; display:grid; gap:7px; font-size:15.5px; line-height:1.45; }
+.rules-edit { margin-top:18px; width:100%; min-height:48px; font-size:16px; }
+.rules-editor { margin-top:16px; }
+.rules-editor textarea { min-height:160px; font-size:16px; line-height:1.45; resize:vertical; }
+.rules-editor .hint { margin:2px 0 6px; font-size:13.5px; color:var(--drift); }
+.rules-actions { display:flex; gap:10px; flex-wrap:wrap; }
+.rules-actions .btn { min-height:46px; flex:1 1 140px; }
+.change-list { margin:4px 0 2px; padding-left:18px; font-size:14.5px; }
+@media (max-width:430px) { .rule-tiles { grid-template-columns:1fr 1fr; } .rule-tile strong { font-size:21px; } .rule-tile.wide { grid-column:auto; } .rule-tile.wide strong { font-size:16px; } }
