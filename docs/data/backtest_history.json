@@ -751,5 +751,20 @@
   ],
   "avoid": [],
   "run": "study list"
+ },
+ {
+  "generated_at": "2026-12-01T09:57:17.599170+00:00",
+  "tickers": 20,
+  "learning_trades": 1107,
+  "learning_avg_r": -0.3397,
+  "portfolio_trades": 1,
+  "portfolio_win_rate": 0.0,
+  "portfolio_avg_r": -1.0,
+  "model_test_auc": 0.632,
+  "promising": [
+   "Setup: A \u2014 catalyst ORB second-bar hold + Time of day (ET): 9:30\u201310:30"
+  ],
+  "avoid": [],
+  "run": "study list"
  }
 ]
