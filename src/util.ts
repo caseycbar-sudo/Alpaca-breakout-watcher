@@ -14,6 +14,12 @@ export interface Env {
    * repository is public. Unset means the watcher does not call EDGAR at all.
    */
   SEC_CONTACT?: string;
+  /**
+   * Casey's fine-grained GitHub token, Actions read/write on driftline-watcher
+   * only. Lets the hub's reliable Cloudflare timer start scans that GitHub's own
+   * schedule keeps dropping. A secret: never logged, never returned.
+   */
+  GITHUB_RUN_TOKEN?: string;
 }
 
 export const SCOPES = ["hub:read", "hub:chat", "hub:log", "hub:snapshot"] as const;

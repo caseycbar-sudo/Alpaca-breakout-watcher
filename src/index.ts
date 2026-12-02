@@ -12,6 +12,7 @@ import * as assistant from "./assistant";
 import * as auth from "./auth";
 import * as db from "./db";
 import * as edgar from "./edgar";
+import * as runner from "./runner";
 import * as news from "./news";
 import * as radar from "./radar";
 import * as research from "./research";
@@ -327,6 +328,7 @@ async function apiRoute(request: Request, env: HubEnv, url: URL, ctx: ExecutionC
       seen,
       helpers: await assistant.status(env),
       radar: scan,
+      scan_runner: await db.getSetting(env, runner.RUNNER_SETTING).then((v) => (v ? JSON.parse(v) : null), () => null),
       news: headlines,
       filings,
       research: lab && lab.summary ? { ...lab.summary, read_at: lab.fetched_at, problem: lab.problem ?? null } : { unavailable: lab?.problem ?? "The lab's results have not been read yet." },
@@ -496,5 +498,6 @@ export default {
     const scoped = previewEnv(env);
     if (scoped.HUB_ENV === "preview") return; // a preview must never reach the network on a timer
     ctx.waitUntil(edgar.poll(scoped, Date.now()).then(() => undefined, () => undefined));
+    ctx.waitUntil(runner.maybeStartScan(scoped, Date.now()).then(() => undefined, () => undefined));
   },
 } satisfies ExportedHandler<HubEnv>;
