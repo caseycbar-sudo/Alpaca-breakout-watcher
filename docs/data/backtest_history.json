@@ -766,5 +766,18 @@
   ],
   "avoid": [],
   "run": "study list"
+ },
+ {
+  "generated_at": "2026-12-02T16:49:32.250397+00:00",
+  "tickers": 20,
+  "learning_trades": 884,
+  "learning_avg_r": -0.3732,
+  "portfolio_trades": 1,
+  "portfolio_win_rate": 0.0,
+  "portfolio_avg_r": -1.0,
+  "model_test_auc": 0.516,
+  "promising": [],
+  "avoid": [],
+  "run": "study list"
  }
 ]
