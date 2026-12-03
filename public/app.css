@@ -288,26 +288,32 @@ select { width:100%; padding:10px; border:1px solid var(--line); border-radius:8
   --drift: #92a8bd; --line: rgba(177,205,230,.15);
   --display: "Avenir Next", "Segoe UI", system-ui, sans-serif;
 }
-body { background: radial-gradient(ellipse at 90% 0%,#143046 0,transparent 38%),radial-gradient(ellipse at 0% 70%,#0e2030 0,transparent 45%),#080f1b; background-attachment:fixed; font-size:16px; }
+body { background: radial-gradient(ellipse at 90% 0%,#143046 0,transparent 38%),radial-gradient(ellipse at 0% 70%,#0e2030 0,transparent 45%),#080f1b; background-attachment:fixed; font-size:16px;  /* v3 */ background:
+    radial-gradient(1100px 520px at 85% -8%, #1d7fbf55 0, transparent 60%),
+    radial-gradient(900px 600px at -10% 45%, #19b98c2e 0, transparent 60%),
+    linear-gradient(180deg, #0d3157 0%, #0a2444 55%, #081d38 100%);
+  background-attachment: fixed; }
 /* The later shorthands below used to wipe the env() insets the base rules set, so on an
    iPhone the floating tab bar sat inside the home-indicator strip and, as a home-screen
    app, the header sat under the status bar. Each shorthand now carries its inset. */
-.app { max-width:1120px; padding:env(safe-area-inset-top) 26px calc(108px + env(safe-area-inset-bottom)); }
+.app { max-width:1120px; padding:env(safe-area-inset-top) 26px calc(108px + env(safe-area-inset-bottom));  /* v3 */ padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
 .top { padding:26px 0; align-items:center; border-bottom:1px solid var(--line); margin-bottom:28px; }
 .brand { display:flex; align-items:center; gap:12px; }
-.brand-mark { display:grid; place-items:center; width:44px; height:44px; border:1px solid #4bb8b1; border-radius:13px; color:#80e5d6; background:#153335; box-shadow:0 0 35px #5cd9c914; }
+.brand-mark { display:grid; place-items:center; width:44px; height:44px; border:1px solid #4bb8b1; border-radius:13px; color:#80e5d6; background:#153335; box-shadow:0 0 35px #5cd9c914;  /* v3 */ border-color: transparent; background: var(--brand-grad); color: #04243d; box-shadow: 0 8px 24px #20c4d84d; }
 .brand-mark svg { width:32px; height:32px; }
-.wordmark { font:750 16px/1.3 var(--text); letter-spacing:.16em; color:#f3f7fb; }
-.brand-sub { display:block; color:#8ea7bb; font-size:9px; letter-spacing:.23em; margin-top:3px; }
+.wordmark { font:750 16px/1.3 var(--text); letter-spacing:.16em; color:#f3f7fb;  /* v3 */ color: #fff; }
+.brand-sub { display:block; color:#8ea7bb; font-size:9px; letter-spacing:.23em; margin-top:3px;  /* v3 */ color: #9fd3ef; }
 .top-note { font-size:11px; max-width:180px; }
 .section { padding:24px 0 0; }
 .section>h2,.section-heading h2 { font-size:23px; font-weight:650; letter-spacing:-.04em; }
 .section>h1 { font-size:34px; letter-spacing:-.04em; }
-.tabs { max-width:680px; margin:0 auto calc(16px + env(safe-area-inset-bottom)); border:1px solid #304357; border-radius:20px; padding:5px; background:#101d2ded; backdrop-filter:blur(18px); box-shadow:0 15px 50px #0007; }
-.tabs button { height:59px; border-radius:14px; color:#8fa5b9; font-size:12px; font-weight:600; display:flex; align-items:center; justify-content:center; flex-direction:column; gap:2px; }
-.tabs button[aria-current="page"] { box-shadow:none; color:#7ee3d2; background:#1a3a3b; }
+.tabs { max-width:680px; margin:0 auto calc(16px + env(safe-area-inset-bottom)); border:1px solid #304357; border-radius:20px; padding:5px; background:#101d2ded; backdrop-filter:blur(18px); box-shadow:0 15px 50px #0007;  /* v3 */ max-width: none; margin: 0; border: 0; border-top: 1px solid #2a6c99; border-radius: 0;
+  background: #0a2747f2; backdrop-filter: blur(16px); box-shadow: 0 -10px 30px #02122666;
+  padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); }
+.tabs button { height:59px; border-radius:14px; color:#8fa5b9; font-size:12px; font-weight:600; display:flex; align-items:center; justify-content:center; flex-direction:column; gap:2px;  /* v3 */ color: #a7c9e2; }
+.tabs button[aria-current="page"] { box-shadow:none; color:#7ee3d2; background:#1a3a3b;  /* v3 */ color: #fff; background: linear-gradient(160deg, #1f6fb8, #14967f); box-shadow: 0 6px 16px #0a6e8c55; }
 .nav-icon { font-size:20px; line-height:1.15; font-weight:400; }
-.tabs .badge { top:1px; left:calc(50% + 8px); background:#dfb875; color:#152231; min-width:16px; height:16px; line-height:16px; padding:0 4px; font-size:10px; }
+.tabs .badge { top:1px; left:calc(50% + 8px); background:#dfb875; color:#152231; min-width:16px; height:16px; line-height:16px; padding:0 4px; font-size:10px;  /* v3 */ background: #33e0a1; color: #04243d; }
 .jobs-section { padding-top:0; }
 .job-hero { padding:34px 38px 24px; border:1px solid #29515c; border-radius:24px; background:radial-gradient(ellipse at 100% 0%,#24586188,transparent 60%),linear-gradient(120deg,#122c39,#142235 65%); position:relative; overflow:hidden; }
 .job-hero::after { content:""; position:absolute; right:-50px; top:-180px; width:440px; height:440px; border:1px solid #69d5ce22; border-radius:50%; box-shadow:0 0 0 45px #69d5ce08,0 0 0 90px #69d5ce05,0 0 0 135px #69d5ce03; pointer-events:none; }
@@ -324,7 +330,7 @@ body { background: radial-gradient(ellipse at 90% 0%,#143046 0,transparent 38%),
 .section-heading .eyebrow { margin-bottom:5px; font-size:9px; }
 .small-copy { font-size:11px; }
 .team-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
-.team-tile { display:grid; grid-template-columns:36px 1fr; gap:10px; background:linear-gradient(145deg,#172537,#101b2b); border:1px solid var(--line); color:var(--ink); border-radius:15px; padding:17px; text-align:left; cursor:pointer; min-width:0; }
+.team-tile { display:grid; grid-template-columns:36px 1fr; gap:10px; background:linear-gradient(145deg,#172537,#101b2b); border:1px solid var(--line); color:var(--ink); border-radius:15px; padding:17px; text-align:left; cursor:pointer; min-width:0;  /* v3 */ box-shadow: 0 1px 0 #ffffff14 inset, 0 14px 34px #03142a80, 0 2px 6px #03142a59; }
 .agent-avatar { display:grid; place-items:center; width:36px; height:36px; border-radius:11px; font-size:12px; font-weight:750; background:#294d47; color:#9aebcf; }
 .agent-avatar.claude { background:#563f32; color:#ebbe9f; }
 .agent-avatar.grok { background:#363253; color:#c2b0ff; }
@@ -539,9 +545,10 @@ label { font-size:12px; color:#b0c4d5; }
    the screen feel like a product instead of a report. */
 .v2-hero { position:relative; overflow:hidden; border-radius:22px; padding:22px 20px 20px;
   background:radial-gradient(130% 110% at 8% -10%, #1d6f78 0%, #124257 42%, #0b2638 100%);
-  border:1px solid var(--edge-2); box-shadow:0 18px 44px #02101a80, inset 0 1px 0 #ffffff14; }
+  border:1px solid var(--edge-2); box-shadow:0 18px 44px #02101a80, inset 0 1px 0 #ffffff14;  /* v3 */ background: radial-gradient(120% 120% at 0% 0%, #1e8fb5 0%, #155a86 40%, #0f3a60 100%);
+  border-color: #3d93c4; box-shadow: 0 1px 0 #ffffff22 inset, 0 22px 50px #02122680; }
 .v2-hero::after { content:""; position:absolute; right:-70px; top:-110px; width:300px; height:300px;
-  border-radius:50%; background:radial-gradient(circle,#3ee6b038,transparent 62%); pointer-events:none; }
+  border-radius:50%; background:radial-gradient(circle,#3ee6b038,transparent 62%); pointer-events:none;  /* v3 */ background: radial-gradient(circle, #3ee6b055, transparent 62%); }
 .v2-hero .cap { font-size:12.5px; color:#a9d8e4; letter-spacing:.02em; }
 .v2-hero .amt { margin:7px 0 0; font-size:46px; line-height:1; font-weight:700; letter-spacing:-.035em;
   background:linear-gradient(94deg,#ffffff 12%,var(--g1) 92%); -webkit-background-clip:text;
@@ -559,7 +566,7 @@ label { font-size:12px; color:#b0c4d5; }
 
 /* chart as a centrepiece, not a strip under some text */
 .v2-card { border-radius:20px; padding:17px 17px 15px; background:linear-gradient(168deg,var(--panel-2),var(--panel));
-  border:1px solid var(--edge); box-shadow:0 10px 30px #03121c66; }
+  border:1px solid var(--edge); box-shadow:0 10px 30px #03121c66;  /* v3 */ background: linear-gradient(170deg, #16507a 0%, #103a5c 60%, #0e3354 100%); border-color: #2a6c99;  /* v3 */ box-shadow: 0 1px 0 #ffffff14 inset, 0 14px 34px #03142a80, 0 2px 6px #03142a59; }
 .v2-card > h2 { margin:0 0 3px; font-size:16.5px; font-weight:680; letter-spacing:-.02em; color:var(--t1); }
 .v2-card > p.sub { margin:0 0 12px; font-size:12.5px; color:var(--t2); }
 .v2-figure svg { display:block; width:100%; height:auto; }
@@ -573,7 +580,7 @@ label { font-size:12px; color:#b0c4d5; }
   font-size:17px; font-weight:800; color:#2a1d05; background:linear-gradient(150deg,var(--gold),#e59a28); }
 .v2-alert h3 { margin:0; font-size:14.5px; font-weight:700; color:#ffe6b8; }
 .v2-alert p { margin:5px 0 0; font-size:12.8px; color:#d6c3a2; }
-.v2-alert.calm { background:linear-gradient(150deg,#123b3a,#102b3b 70%); border-color:#3ee6b03d; }
+.v2-alert.calm { background:linear-gradient(150deg,#123b3a,#102b3b 70%); border-color:#3ee6b03d;  /* v3 */ background: linear-gradient(120deg, #0f5a4a, #11475f); border-color: #2fb38b80; }
 .v2-alert.calm .ic { background:linear-gradient(150deg,var(--g1),var(--g2)); color:#04231a; }
 .v2-alert.calm h3 { color:#c9f6e7; } .v2-alert.calm p { color:#9fd2c6; }
 .v2-more { display:inline-block; margin-top:9px; font-size:12.5px; font-weight:700; color:var(--cy);
@@ -626,7 +633,8 @@ label { font-size:12px; color:#b0c4d5; }
    unbreakable thing inside it. With three figures side by side in the hero that pushed
    the whole screen to 1747px on a 390px phone. minmax(0,1fr) plus min-width:0 lets the
    children actually shrink, which is what every nested flex/grid here needs. */
-.v2 { grid-template-columns: minmax(0, 1fr); }
+.v2 { grid-template-columns: minmax(0, 1fr);  /* v3 */ --panel:#103a5c; --panel-2:#14476d; --edge:#22608c; --edge-2:#2c78a8;
+      --t1:#f1f8ff; --t2:#b0d2ea; --t3:#7fa9c7; }
 .v2 > *, .v2 *:not(svg):not(svg *) { min-width: 0; }
 .v2-split div { overflow: hidden; }
 .v2-split b, .v2-split span { overflow: hidden; text-overflow: ellipsis; }
@@ -656,7 +664,7 @@ label { font-size:12px; color:#b0c4d5; }
 
 /* job cards: the description was the wall of text. Three lines, then a tap. Nothing
    is removed, and the acceptance criteria and history stay exactly where they were. */
-.job-card { padding: 18px 17px !important; }
+.job-card { padding: 18px 17px !important;  /* v3 */ box-shadow: 0 1px 0 #ffffff14 inset, 0 14px 34px #03142a80, 0 2px 6px #03142a59; }
 .job-card h3 { font-size: 16.5px; letter-spacing: -.02em; color: #eaf7fb; margin: 8px 0 0; }
 /* .job-desc clamping and .job-expand retired: the description now lives inside the
    job-detail disclosure instead of being clamped in the default card. */
@@ -723,7 +731,8 @@ label { font-size:12px; color:#b0c4d5; }
 /* Workspace facelift: motion describes the interface, not a market-data stream. */
 .command-deck { position:relative; overflow:hidden; padding:30px; border:1px solid #365361; border-radius:26px;
   background:radial-gradient(ellipse at 85% 10%,#255b5f70,transparent 55%),linear-gradient(135deg,#152c3a,#101e30 65%);
-  box-shadow:0 24px 70px #0003; }
+  box-shadow:0 24px 70px #0003;  /* v3 */ background: linear-gradient(170deg, #16507a 0%, #103a5c 60%, #0e3354 100%); border-color: #2a6c99;
+  box-shadow: 0 1px 0 #ffffff14 inset, 0 14px 34px #03142a80; }
 .command-deck::before { content:""; position:absolute; inset:0; pointer-events:none; opacity:.14;
   background-image:linear-gradient(#82c5c91a 1px,transparent 1px),linear-gradient(90deg,#82c5c91a 1px,transparent 1px); background-size:40px 40px; }
 .command-deck > * { position:relative; }
@@ -744,14 +753,14 @@ label { font-size:12px; color:#b0c4d5; }
 .orbit-core { font-size:58px; font-weight:800; line-height:1; color:#c7f590; text-align:center; }
 .orbit-core span { display:block; margin-top:10px; font-size:10px; letter-spacing:.16em; color:#a2bdce; }
 .deck-lanes { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; }
-.deck-lane { text-align:left; padding:17px; border:1px solid #395269; border-radius:16px; background:#0b1b2bd9; cursor:pointer; display:flex; flex-direction:column; color:#edf5fa; }
+.deck-lane { text-align:left; padding:17px; border:1px solid #395269; border-radius:16px; background:#0b1b2bd9; cursor:pointer; display:flex; flex-direction:column; color:#edf5fa;  /* v3 */ background: #0f416899; border-color: #2f7fae; }
 .lane-count { font-size:34px; font-weight:750; line-height:1.1; font-variant-numeric:tabular-nums; color:var(--lane-color); }
 .deck-lane.blue { --lane-color:#99c7ff; }.deck-lane.mint { --lane-color:#8fe7c7; }.deck-lane.amber { --lane-color:#ffd48c; }.deck-lane.coral { --lane-color:#ffab99; }
 .lane-label { font-size:14px; font-weight:700; margin-top:10px; }
 .deck-lane small { color:#9eb7cb; font-size:12px; line-height:1.5; margin-top:4px; }
 .lane-link { display:block; font-size:12px; color:var(--lane-color); margin-top:auto; padding-top:15px; }
 .deck-footnote { font-size:12px; line-height:1.55; color:#a1b8ca; margin:10px 0 0; }
-.deck-radar { display:flex; gap:18px; align-items:center; width:100%; text-align:left; margin-top:24px; padding:20px; border:1px solid #47615a; border-radius:17px; background:#132b2a; color:#eaf7fb; cursor:pointer; }
+.deck-radar { display:flex; gap:18px; align-items:center; width:100%; text-align:left; margin-top:24px; padding:20px; border:1px solid #47615a; border-radius:17px; background:#132b2a; color:#eaf7fb; cursor:pointer;  /* v3 */ background: #0e3a5a; border-color: #2f7fae; }
 .radar-symbol { width:52px; height:52px; flex:0 0 52px; border-radius:50%; border:1px solid #a5d1b6; background:repeating-radial-gradient(circle,transparent 0 8px,#8bcbb233 9px 10px); display:grid; place-items:center; }
 .radar-symbol i { width:6px; height:6px; border-radius:50%; background:#c7f590; }
 .radar-copy { display:flex; flex-direction:column; gap:5px; flex:1; }
@@ -759,8 +768,8 @@ label { font-size:12px; color:#b0c4d5; }
 .radar-copy > span:last-child { font-size:14px; color:#b4c9c7; line-height:1.5; }
 .radar-state { font-size:12px; color:#c7d5d4; max-width:155px; }
 .radar-state small { display:block; color:#c7f590; margin-top:8px; font-size:13px; }
-.deck-radar[data-scan-state="late"],.deck-radar[data-scan-state="missing"] { background:#292a27; border-color:#726447; }
-.deck-radar[data-scan-state="closed"] { background:#172635; border-color:#3d5369; }
+.deck-radar[data-scan-state="late"],.deck-radar[data-scan-state="missing"] { background:#3a3320; border-color:#b08a3e; }
+.deck-radar[data-scan-state="closed"] { background:#172635; border-color:#3d5369;  /* v3 */ background: #11345a; border-color: #3a6f9c; }
 .activity-grid { display:grid; grid-template-columns:1.1fr 1fr; gap:14px; }
 .activity-card { min-width:0; background:#102334; border:1px solid #2d455b; border-radius:22px; padding:24px; }
 .activity-heading { align-items:flex-start; margin-bottom:20px; }
@@ -1079,6 +1088,54 @@ label { font-size:12px; color:#b0c4d5; }
 .lesson-list { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 6px; }
 .lesson-list li span { color: var(--t1); font-size: 14px; }
 .lesson-list li small { display: block; color: var(--t3); font-size: 11.5px; }
+@media (min-width: 1024px) { .ov-more { grid-column: 1 / -1; } }
 .ov-more > summary { cursor: pointer; font-weight: 650; color: var(--t1); }
 .ov-more-body { display: grid; gap: 14px; margin-top: 14px; }
 @media (max-width: 520px) { .now-facts { grid-template-columns: 1fr 1fr; } .exp-table { font-size: 12px; } }
+/* ======================================================================
+   v3: the whole-hub revamp (Casey #803, "new look everywhere").
+   Ocean blue instead of near-black, green and blue accents, real depth.
+   On a computer: a left sidebar and a two-column Overview. On a phone:
+   a solid bottom bar that sits under the content, never on top of it.
+   ====================================================================== */
+:root {
+  --fog: #0b2a4a; --paper: #12395f;
+  --tide: #5cc8ff; --kelp: #3ee6b0;
+  --line: rgba(140, 200, 255, .18);
+  --brand-grad: linear-gradient(100deg, #2f7dff 0%, #20c4d8 48%, #33e0a1 100%);
+}
+body::before { content: ""; position: fixed; inset: 0 0 auto 0; height: 4px; background: var(--brand-grad); z-index: 20; }
+
+/* cards: lifted, with a lit top edge (the other card rules carry it in place) */
+.section > .rule-tiles .rule-tile {box-shadow: 0 1px 0 #ffffff14 inset, 0 14px 34px #03142a80, 0 2px 6px #03142a59;}
+
+
+
+/* computer: sidebar + wide content */
+@media (min-width: 1024px) {
+  .app { max-width: 1440px; display: grid; grid-template-columns: 236px minmax(0, 1fr);
+    grid-template-areas: "brand view" "nav view"; grid-template-rows: auto 1fr; column-gap: 34px;
+    padding: 0 32px 40px 0; }
+  .top { grid-area: brand; display: block; position: sticky; top: 0; padding: 30px 20px 18px; margin: 0;
+    border-bottom: 0; }
+  .top-note { display: block; max-width: none; margin-top: 14px; font-size: 11.5px; color: #8fb8d6; text-align: left; }
+  .view { grid-area: view; padding-top: 30px; min-width: 0; }
+  .tabs { grid-area: nav; position: sticky; top: 132px; align-self: start; display: flex; flex-direction: column;
+    gap: 4px; margin: 0 0 0 12px; padding: 10px; border: 1px solid #2a6c99; border-radius: 18px;
+    background: linear-gradient(180deg, #11406a, #0c2f52); box-shadow: 0 18px 40px #02122680; }
+  .tabs button { height: 46px; flex-direction: row; justify-content: flex-start; gap: 12px; padding: 0 14px;
+    font-size: 14.5px; font-weight: 600; border-radius: 12px; }
+  .tabs button:hover { background: #ffffff10; color: #fff; }
+  .nav-icon { width: 20px; text-align: center; font-size: 17px; }
+  .tabs .badge { position: static; margin-left: auto; }
+  .view:has(>.chat), .view:not(:has(.jobs-section)):not(:has(>.chat)) { max-width: 1180px; margin: 0; }
+  .composer { left: 302px; right: 32px; bottom: 18px; max-width: none; margin: 0; }
+  .chat { padding-bottom: calc(var(--composer-h, 70px) + 44px); }
+
+  .command-view { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); align-items: start; gap: 18px; }
+  .ov-col { display: grid; gap: 14px; min-width: 0; }
+}
+@media (max-width: 1023px) {
+  .ov-col { display: contents; }
+}
+@media (min-width: 1024px) { .command-deck { padding: 24px; } }

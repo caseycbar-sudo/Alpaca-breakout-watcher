@@ -550,9 +550,10 @@
 
   function stageTrack(stage) {
     const steps = ["idea", "tested", "unseen", "paper", "live", "lesson"];
-    const at = steps.indexOf(stage);
+    // A retired idea shows how far it got (tested) and that it stopped there.
+    const at = stage === "retired" ? 2 : steps.indexOf(stage);
     return `<ol class="stage-track" data-stage="${esc(stage)}">${steps.map((s, i) =>
-      `<li class="${stage === "retired" ? "off" : i < at ? "done" : i === at ? "here" : ""}">${esc({ idea: "Idea", tested: "Tested", unseen: "Unseen", paper: "Paper", live: "Small live", lesson: "Lesson" }[s])}</li>`).join("")}</ol>`;
+      `<li class="${i < at ? "done" : stage === "retired" ? "off" : i === at ? "here" : ""}">${esc({ idea: "Idea", tested: "Tested", unseen: "Unseen", paper: "Paper", live: "Small live", lesson: "Lesson" }[s])}</li>`).join("")}</ol>`;
   }
 
   function experimentCard(e, full) {
@@ -728,12 +729,16 @@
     // Everything that used to fill this page is still here, folded below, so no
     // state or warning disappears; it just stops crowding the first screen.
     return `<div class="v2 command-view">
+      <div class="ov-col">
       ${alert}
       ${needed}
       ${flagList}
       ${hero}
-      ${nowPanel()}
       ${notebookPanel(false)}
+      </div>
+      <div class="ov-col">
+      ${nowPanel()}
+      </div>
       ${more}
     </div>`;
   }

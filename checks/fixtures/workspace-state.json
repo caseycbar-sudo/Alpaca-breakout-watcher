@@ -23,7 +23,28 @@
   },
   "plans": [],
   "rules": {
-    "version": 1
+    "current": {
+      "version": 1,
+      "created_at": 1795000000000,
+      "max_per_trade": 5,
+      "daily_trigger": 20,
+      "max_positions": 6,
+      "instruments": "Stocks and ETFs only",
+      "notes": "No borrowing. No options, crypto or shorting. A stop goes in as soon as a buy fills. The plan is posted before the order and the result after.\n\nLearning trades: one new learning position per trading day. Every setup must match a written, tested rule.",
+      "change_note": "Synthetic fixture"
+    },
+    "history": [
+      {
+        "version": 1,
+        "created_at": 1795000000000,
+        "max_per_trade": 5,
+        "daily_trigger": 20,
+        "max_positions": 6,
+        "instruments": "Stocks and ETFs only",
+        "notes": "No borrowing. No options, crypto or shorting. A stop goes in as soon as a buy fills. The plan is posted before the order and the result after.\n\nLearning trades: one new learning position per trading day. Every setup must match a written, tested rule.",
+        "change_note": "Synthetic fixture"
+      }
+    ]
   },
   "board": {
     "exceptions": [],
