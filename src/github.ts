@@ -47,14 +47,18 @@ export async function fetchSnapshot(env: Env, nowMs: number, fetcher: typeof fet
         }));
       })
     : { ok: false as const, error: "No GitHub key is set on the hub" };
+  const hubGet = async (path: string) => {
+    try { return await get(`${HUB}${path}`, env.GITHUB_RUN_TOKEN, fetcher); }
+    catch (e) { if (env.GITHUB_RUN_TOKEN) return get(`${HUB}${path}`, undefined, fetcher); throw e; }
+  };
   const hub_commits = await part(async () =>
-    ((await get(`${HUB}/commits?sha=trading-hub&per_page=5`, undefined, fetcher)) as Json[]).map((c) => ({
+    ((await hubGet(`/commits?sha=trading-hub&per_page=5`)) as Json[]).map((c) => ({
       commit: String(c.sha).slice(0, 7), message: String(c.commit?.message ?? "").split("\n")[0],
       author: c.commit?.author?.name, at: c.commit?.author?.date, url: c.html_url,
     })),
   );
   const hub_open_prs = await part(async () =>
-    ((await get(`${HUB}/pulls?state=open&per_page=10`, undefined, fetcher)) as Json[]).map((p) => ({
+    ((await hubGet(`/pulls?state=open&per_page=10`)) as Json[]).map((p) => ({
       number: p.number, title: p.title, branch: p.head?.ref, commit: String(p.head?.sha ?? "").slice(0, 7),
       updated: p.updated_at, url: p.html_url,
     })),
@@ -77,4 +81,85 @@ export async function snapshot(env: Env, nowMs: number, fetcher: typeof fetch = 
   const fresh = await fetchSnapshot(env, nowMs, fetcher);
   await setSetting(env, KEY, JSON.stringify(fresh)).catch(() => undefined);
   return fresh;
+}
+
+// ------------------------------------------------------------------ code reading
+// Read-only tools so any AI with hub access can check real code, not summaries.
+// Casey's key may also allow writing; these tools never use it to write.
+export const REPOS = { watcher: "driftline-watcher", hub: "Alpaca-breakout-watcher" } as const;
+export type RepoName = keyof typeof REPOS;
+const DEFAULT_REF: Record<RepoName, string> = { watcher: "main", hub: "trading-hub" };
+const MAX_CHARS = 60_000;
+
+async function repoGet(env: Env, repo: RepoName, path: string, fetcher: typeof fetch = fetch): Promise<any> {
+  const url = `${API}/${REPOS[repo]}${path}`;
+  try {
+    return await get(url, env.GITHUB_RUN_TOKEN, fetcher);
+  } catch (e) {
+    // The hub repo is public: if the key does not cover it, read without the key.
+    if (repo === "hub" && env.GITHUB_RUN_TOKEN) return get(url, undefined, fetcher);
+    throw e;
+  }
+}
+
+function plainError(e: unknown, repo: RepoName): never {
+  const msg = e instanceof Error ? e.message : "GitHub request failed";
+  const hint = /40[134]/.test(msg) && repo === "watcher"
+    ? " The hub's GitHub key may not include Contents: Read for driftline-watcher, or the path does not exist."
+    : "";
+  throw new Error(msg + "." + hint);
+}
+
+export async function readCode(env: Env, repo: RepoName, path: string, ref?: string, from = 1, to?: number, fetcher: typeof fetch = fetch) {
+  const at = ref || DEFAULT_REF[repo];
+  try {
+    const body = await repoGet(env, repo, `/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(at)}`, fetcher);
+    if (Array.isArray(body)) return { repo, ref: at, path, kind: "folder", entries: body.map((e: any) => ({ name: e.name, type: e.type, size: e.size })) };
+    const text = atob(String(body.content ?? "").replace(/\n/g, ""));
+    const lines = new TextDecoder().decode(Uint8Array.from(text, (c) => c.charCodeAt(0))).split("\n");
+    const end = Math.min(lines.length, to ?? lines.length);
+    let out = "", last = from - 1;
+    for (let i = from - 1; i < end; i++) {
+      const line = `${i + 1}: ${lines[i]}\n`;
+      if (out.length + line.length > MAX_CHARS) break;
+      out += line;
+      last = i + 1;
+    }
+    return { repo, ref: at, path, kind: "file", sha: body.sha, total_lines: lines.length, shown: `${from}-${last}`, truncated: last < end, text: out };
+  } catch (e) {
+    plainError(e, repo);
+  }
+}
+
+export async function getChange(env: Env, repo: RepoName, commit: string, fetcher: typeof fetch = fetch) {
+  try {
+    const c = await repoGet(env, repo, `/commits/${encodeURIComponent(commit)}`, fetcher);
+    let budget = MAX_CHARS;
+    const files = (c.files ?? []).map((f: any) => {
+      const patch = String(f.patch ?? "");
+      const shown = patch.slice(0, Math.max(0, budget));
+      budget -= shown.length;
+      return { file: f.filename, status: f.status, added: f.additions, removed: f.deletions, patch: shown, patch_truncated: shown.length < patch.length };
+    });
+    return { repo, commit: c.sha, message: c.commit?.message, author: c.commit?.author?.name, at: c.commit?.author?.date, url: c.html_url, files };
+  } catch (e) {
+    plainError(e, repo);
+  }
+}
+
+export async function listChanges(env: Env, repo: RepoName, fetcher: typeof fetch = fetch) {
+  try {
+    const [prs, commits] = await Promise.all([
+      repoGet(env, repo, `/pulls?state=open&per_page=20`, fetcher),
+      repoGet(env, repo, `/commits?sha=${DEFAULT_REF[repo]}&per_page=10`, fetcher),
+    ]);
+    return {
+      repo,
+      open_pull_requests: prs.map((p: any) => ({ number: p.number, title: p.title, by: p.user?.login, branch: p.head?.ref, commit: p.head?.sha, updated: p.updated_at, url: p.html_url })),
+      latest_commits_on: DEFAULT_REF[repo],
+      latest_commits: commits.map((c: any) => ({ commit: c.sha, message: String(c.commit?.message ?? "").split("\n")[0], at: c.commit?.author?.date })),
+    };
+  } catch (e) {
+    plainError(e, repo);
+  }
 }

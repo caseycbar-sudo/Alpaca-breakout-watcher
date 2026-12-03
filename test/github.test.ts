@@ -16,12 +16,41 @@ describe("GitHub view for hub check-ins", () => {
     expect(snap.watcher_runs).toEqual({ ok: false, error: "No GitHub key is set on the hub" });
     expect(urls.some((u) => u.includes("driftline-watcher"))).toBe(false);
   });
-  it("never sends the key to the public hub repo calls", async () => {
+  it("only ever sends the key to api.github.com", async () => {
     const seen: Array<[string, string | undefined]> = [];
     await fetchSnapshot(env("secret"), 0, (async (u: string, init: any) => {
       seen.push([u, init?.headers?.Authorization]);
       return reply(u.includes("actions") ? { workflow_runs: [] } : []);
     }) as any);
-    for (const [u, auth] of seen) expect(Boolean(auth)).toBe(u.includes("driftline-watcher"));
+    for (const [u, auth] of seen) if (auth) expect(u.startsWith("https://api.github.com/")).toBe(true);
+    expect(seen.length).toBeGreaterThan(0);
+  });
+});
+
+import { readCode, getChange } from "../src/github";
+
+describe("read-only code tools", () => {
+  it("reads a file with line numbers and never sends anything but GET", async () => {
+    const methods: string[] = [];
+    const content = btoa("a\nb\nc");
+    const r: any = await readCode(env("k"), "watcher", "src/x.py", undefined, 2, 3, (async (_u: string, init: any) => {
+      methods.push(init?.method ?? "GET");
+      return reply({ content, sha: "s" });
+    }) as any);
+    expect(r.text).toBe("2: b\n3: c\n");
+    expect(methods.every((m) => m === "GET")).toBe(true);
+  });
+  it("falls back to reading the public hub repo without the key", async () => {
+    const auths: Array<string | undefined> = [];
+    const r: any = await getChange(env("k"), "hub", "abc1234", (async (_u: string, init: any) => {
+      auths.push(init?.headers?.Authorization);
+      return auths.length === 1 ? reply({}, 404) : reply({ sha: "abc", commit: { message: "m" }, files: [] });
+    }) as any);
+    expect(r.commit).toBe("abc");
+    expect(auths).toEqual(["Bearer k", undefined]);
+  });
+  it("says plainly when the watcher repo refuses", async () => {
+    await expect(readCode(env("k"), "watcher", "x", undefined, 1, undefined, (async () => reply({}, 403)) as any))
+      .rejects.toThrow(/Contents: Read/);
   });
 });

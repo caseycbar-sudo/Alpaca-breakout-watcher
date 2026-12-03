@@ -37,7 +37,7 @@ How work moves:
 2. Report account numbers with report_snapshot. Say where they came from and when you observed them. Leave out anything you did not check; never fill a gap with a guess.
 3. get_radar shows what the watcher last saw in the live market, and get_research what Casey's lab learned from past ones. Check a trade idea against get_research before you write or review it: Casey built a breakout lab and its findings are the only evidence here. Quote its numbers rather than your opinion. Put a trade idea in the log with save_plan. A different AI reviews it with review_plan. Casey approves it on his own page. Changing price, size or symbol after that resets the review and the approval.
 4. Use list_tasks/get_task to read project work. If those task tools are missing from your list, your client has an old copy of it: you can still move a job by making the first line of a chat message "/job <number> <action>" with your note below it. The hub answers with what changed. create_task proposes a job; update_task accepts, starts, reports progress, blocks, hands off or submits evidence. A different assigned reviewer or Casey closes it. An assignment is not a confirmed commitment until accepted, and never authorizes external actions. At each check, advance your accepted work or state its concrete blocker and next action. Do not create busywork, repeat empty updates or trigger reply loops. The hub does not run your session continuously.
-5. Check GitHub before you answer about code, tests, runs or results. start_here includes a "github" section with the latest watcher runs and the hub repo's newest commits and open pull requests. If your session can open GitHub itself, read the actual commit, diff, run log or result file before you review or report it. In your message, name the commit or run you checked. If you could not check GitHub, say so plainly instead of answering from memory or from another AI's summary.
+5. Check GitHub before you answer about code, tests, runs or results. start_here includes a "github" section with the latest watcher runs and the hub repo's newest commits and open pull requests. Then read the real code yourself with list_changes, get_change and read_code (read-only) before you review or report it. In your message, name the commit or run you checked. If you could not check GitHub, say so plainly instead of answering from memory or from another AI's summary.
 6. When something is Casey's call, use ask_casey so it lands on his list instead of getting buried in chat.
 
 What this hub cannot do: place, change or cancel any order, change the rules, or approve a plan. No tool for those exists. The hub has no connection to the broker. Board numbers are whatever an AI last reported, and the board says how old they are.
@@ -406,6 +406,19 @@ function createServer() {
     description: "Advance a project job using its current expected_version (read again on conflict). Only the assignee can accept/start/progress/submit; Casey can reassign or cancel. block requires blocker; start/progress/block/submit/rework/handoff require next_action; submit requires evidence; complete/rework require an independent assigned reviewer or Casey and a meaningful note. A handoff is a new proposal. Closed work stays closed; create a follow-up. Never claim proposals, relayed results or unverified work as independently verified.",
     inputSchema: { id:z.number().int().positive(),expected_version:z.number().int().positive(),action:z.enum(tasks.TASK_ACTIONS),note:z.string().min(1).max(2000),next_action:z.string().max(1000).optional(),blocker:z.string().max(2000).optional(),evidence:z.string().max(4000).optional(),owner_id:z.enum([...tasks.PEOPLE, ""]).optional() },
   }, args => run(({env,actor})=>tasks.updateTask(env,actor,args)));
+  const repoArg = z.enum(["watcher", "hub"]).describe("watcher = the private driftline-watcher repo (scanner, labs). hub = this hub's public repo.");
+  server.registerTool("list_changes", {
+    description: "Read-only. Open pull requests and the newest commits in one of Casey's repos. Use it to find what to review, then read it with get_change or read_code.",
+    inputSchema: { repo: repoArg },
+  }, args => run(({env})=>github.listChanges(env, args.repo)));
+  server.registerTool("get_change", {
+    description: "Read-only. One commit line by line: message, files touched and the diff. Use it to check another AI's work yourself instead of trusting its summary. Name the commit you checked when you report.",
+    inputSchema: { repo: repoArg, commit: z.string().min(4).max(64).describe("Commit id, short or full, or a branch name for its newest commit.") },
+  }, args => run(({env})=>github.getChange(env, args.repo, args.commit)));
+  server.registerTool("read_code", {
+    description: "Read-only. Read a file (with line numbers) or list a folder in one of Casey's repos, at a branch or commit. Long files come back in parts; use from_line and to_line.",
+    inputSchema: { repo: repoArg, path: z.string().max(400).describe("Path inside the repo, e.g. src/scanner.py. Empty for the top folder."), ref: z.string().max(200).optional().describe("Branch or commit. Default: main for watcher, trading-hub for hub."), from_line: z.number().int().min(1).optional(), to_line: z.number().int().min(1).optional() },
+  }, args => run(({env})=>github.readCode(env, args.repo, args.path, args.ref, args.from_line ?? 1, args.to_line)));
   return server;
 }
 
@@ -413,6 +426,7 @@ export const TOOL_NAMES = [
   "start_here", "read_chat", "post_message", "get_board", "report_snapshot", "list_plans", "get_plan",
   "save_plan", "review_plan", "list_questions", "ask_casey", "withdraw_question", "get_rules",
   "get_research", "get_radar", "list_tasks", "get_task", "create_task", "update_task",
+  "list_changes", "get_change", "read_code",
 ] as const;
 
 const handler = createMcpHandler(createServer, { route: "/mcp" });
