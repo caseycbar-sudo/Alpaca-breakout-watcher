@@ -43,6 +43,15 @@ async function symbolsToWatch(env: Env) {
   const [scan, board, watch] = await Promise.all([
     radar.current(env).catch(() => null), buildBoard(env).catch(() => null), watchlist(env),
   ]);
+  return orderSymbols(
+    ((board as any)?.snapshot?.positions ?? []).map((p: any) => p?.symbol),
+    ((scan as any)?.candidates ?? []).map((c: any) => c?.symbol),
+    watch,
+  );
+}
+
+/** Held first, then radar, then watchlist, capped at 20. Pure, for tests. */
+export function orderSymbols(held: unknown[], radarSyms: unknown[], watch: unknown[]) {
   const sources = new Map<string, Set<string>>();
   const add = (sym: unknown, why: string) => {
     const s = String(sym ?? "").toUpperCase();
@@ -50,8 +59,10 @@ async function symbolsToWatch(env: Env) {
     if (!sources.has(s)) sources.set(s, new Set());
     sources.get(s)!.add(why);
   };
-  for (const c of (scan as any)?.candidates ?? []) add(c?.symbol, "radar");
-  for (const p of (board as any)?.snapshot?.positions ?? []) add(p?.symbol, "held");
+  // Held first: twenty radar names must never push Casey's own positions off
+  // the screen (ChatGPT #827).
+  for (const s of held) add(s, "held");
+  for (const s of radarSyms) add(s, "radar");
   for (const s of watch) add(s, "watchlist");
   return [...sources.entries()].slice(0, MAX_SYMBOLS).map(([symbol, why]) => ({ symbol, why: [...why] }));
 }
@@ -77,13 +88,60 @@ async function openingRange(env: Env, symbols: string[], nowMs: number, fetcher:
   return cached;
 }
 
+const CACHE_KEY = "ticks_cache";
+const CLOCK_KEY = "market_clock";
+export const TTL_MS = 15_000;
+const CLOCK_TTL_MS = 60_000;
+
+/**
+ * Is the market open, per Alpaca's own clock (holidays and early closes
+ * included)? Cached for a minute. If the clock cannot be read, the answer is
+ * "unknown" and the caller treats it as closed: no prices rather than guesses.
+ */
+export async function marketOpen(env: Env, nowMs: number, fetcher: typeof fetch = fetch): Promise<{ open: boolean | null; next_open: string | null }> {
+  const cached = await getSetting(env, CLOCK_KEY).catch(() => null);
+  if (cached) {
+    const c = JSON.parse(cached);
+    if (nowMs - c.at < CLOCK_TTL_MS) return { open: c.open, next_open: c.next_open };
+  }
+  try {
+    const res = await fetcher("https://api.alpaca.markets/v2/clock", { headers: headers(env) });
+    if (!res.ok) return { open: null, next_open: null };
+    const body: any = await res.json();
+    const out = { open: body.is_open === true, next_open: body.next_open ?? null };
+    await setSetting(env, CLOCK_KEY, JSON.stringify({ at: nowMs, ...out })).catch(() => undefined);
+    return out;
+  } catch {
+    return { open: null, next_open: null };
+  }
+}
+
 export async function forOwner(env: Env, nowMs: number, fetcher: typeof fetch = fetch) {
+  // One upstream fetch per 15 seconds however many pages are open (ChatGPT #827).
+  const cached = await getSetting(env, CACHE_KEY).catch(() => null);
+  if (cached) {
+    const c = JSON.parse(cached);
+    if (nowMs - Date.parse(c.fetched_at) < TTL_MS) return { ...c, cached: true };
+  }
+  const result = await fetchFresh(env, nowMs, fetcher);
+  if (result.state !== "no_key") await setSetting(env, CACHE_KEY, JSON.stringify(result)).catch(() => undefined);
+  return result;
+}
+
+async function fetchFresh(env: Env, nowMs: number, fetcher: typeof fetch): Promise<any> {
   const fetched_at = new Date(nowMs).toISOString();
   const session_open_by_clock = sessionOpenByClock(nowMs);
   const base = { feed: "iex", label: "15-second market data", fetched_at, session_open_by_clock,
     note: "IEX is one exchange, not the whole market. Each price shows its own market time." };
   if (!env.ALPACA_KEY_ID || !env.ALPACA_SECRET_KEY) {
     return { ...base, state: "no_key", tiles: [], message: "Market data is switched off until Casey adds his Alpaca key to the hub's Cloudflare settings." };
+  }
+  const clock = await marketOpen(env, nowMs, fetcher);
+  if (clock.open !== true) {
+    return { ...base, state: "closed", tiles: [], next_open: clock.next_open,
+      message: clock.open === null
+        ? "Could not confirm the market is open, so no prices are fetched."
+        : "Market closed. Prices are fetched only while the market is open." };
   }
   const watch = await symbolsToWatch(env);
   if (!watch.length) return { ...base, state: "ok", tiles: [] };

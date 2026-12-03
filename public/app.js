@@ -487,6 +487,20 @@
   // actually working, what are the watched tickers doing, and what has the team
   // learned. A finished scan with no matches must look different from a scan
   // that never arrived, so the tile reads the hub's receipt time, not just a count.
+  // ChatGPT #822: a crossing counts only when two consecutive fresh trades in
+  // the same session sit on opposite sides of the level. After a first load, a
+  // gap or a stale tile we only say above or below. Mutates tiles and history.
+  function markCrossings(tiles, hist, gap) {
+    for (const t of tiles) {
+      const prev = hist[t.symbol];
+      t.crossed = null;
+      if (!gap && prev && !t.stale && t.side && prev.side && prev.trade_at !== t.trade_at && prev.side !== t.side
+          && String(prev.trade_at).slice(0, 10) === String(t.trade_at).slice(0, 10)) t.crossed = t.side === "above" ? "up" : "down";
+      hist[t.symbol] = t.stale || !t.side ? null : { side: t.side, trade_at: t.trade_at };
+    }
+    return tiles;
+  }
+
   function tickTime(iso) {
     const ms = Date.parse(iso || "");
     if (!Number.isFinite(ms)) return "time unknown";
@@ -535,6 +549,7 @@
     if (!d) return `<p class="quiet">Loading market data…</p>`;
     if (d.state === "no_key") return `<p class="now-off">${esc(d.message)}</p>`;
     if (d.state === "error") return `<p class="now-off">${esc(d.message)}</p>`;
+    if (d.state === "closed") return `<p class="now-off">${esc(d.message)}${d.next_open ? ` Next open: ${esc(new Date(d.next_open).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }))}.` : ""}</p>`;
     if (!d.tiles.length) return `<p class="quiet">No symbols to watch yet.</p>`;
     return `<p class="tick-head">${esc(d.label)} from ${esc(String(d.feed).toUpperCase())}. Hub fetched ${esc(tickTime(d.fetched_at))}.
       ${d.session_open_by_clock ? "" : "Market closed: these are the last prices."}</p>
@@ -2180,17 +2195,12 @@
   // a first load, a gap or a stale tile we only say above or below.
   async function pollTicks() {
     if (document.visibilityState !== "visible" || tab !== "today") return;
+    // Closed or switched off: ask again every 5 minutes, not every 15 seconds.
+    if (TICKS && (TICKS.state === "closed" || TICKS.state === "no_key") && Date.now() - TICKS_AT < 300000) return;
     let d;
     try { d = await api("/api/ticks"); } catch { d = { state: "error", tiles: [], message: "Could not reach the hub for prices. None are shown rather than old ones." }; }
     const now = Date.now();
-    const gap = !TICKS_AT || now - TICKS_AT > 45000;
-    for (const t of d.tiles || []) {
-      const prev = TICK_HIST[t.symbol];
-      t.crossed = null;
-      if (!gap && prev && !t.stale && t.side && prev.side && prev.trade_at !== t.trade_at && prev.side !== t.side
-          && String(prev.trade_at).slice(0, 10) === String(t.trade_at).slice(0, 10)) t.crossed = t.side === "above" ? "up" : "down";
-      TICK_HIST[t.symbol] = t.stale || !t.side ? null : { side: t.side, trade_at: t.trade_at };
-    }
+    markCrossings(d.tiles || [], TICK_HIST, !TICKS_AT || now - TICKS_AT > 45000);
     TICKS = d; TICKS_AT = now;
     const box = document.getElementById("now-ticks");
     if (box) box.innerHTML = tickGrid();
