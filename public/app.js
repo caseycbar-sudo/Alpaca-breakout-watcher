@@ -598,19 +598,26 @@
     // then anything waiting on him, then his money. The workspace deck is good
     // and it is still an orientation panel: it was sitting above the account
     // total, so the balance had six screens of scrolling in front of it.
+    // Two columns on a computer: Casey's money and anything waiting on him on the
+    // left, what the market and the team are doing on the right. On a phone the
+    // columns stack in that same order.
     return `<div class="v2 command-view">
+      <div class="ov-col">
       ${alert}
       ${needed}
       ${flagList}
       ${hero}
+      ${held}
+      ${rules}
+      </div>
+      <div class="ov-col">
       ${ticker()}
+      ${workspaceDeck()}
       ${newsPanel}
       ${filingsPanel()}
-      ${workspaceDeck()}
-      ${held}
       ${labFindings()}
-      ${rules}
       ${driftline()}
+      </div>
     </div>`;
   }
 
