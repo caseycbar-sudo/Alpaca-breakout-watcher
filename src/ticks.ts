@@ -105,7 +105,9 @@ export async function marketOpen(env: Env, nowMs: number, fetcher: typeof fetch 
     if (nowMs - c.at < CLOCK_TTL_MS) return { open: c.open, next_open: c.next_open };
   }
   try {
-    const res = await fetcher("https://api.alpaca.markets/v2/clock", { headers: headers(env) });
+    // A live-account key answers on api., a paper-account key only on paper-api.
+    let res = await fetcher("https://api.alpaca.markets/v2/clock", { headers: headers(env) });
+    if (!res.ok) res = await fetcher("https://paper-api.alpaca.markets/v2/clock", { headers: headers(env) });
     if (!res.ok) return { open: null, next_open: null };
     const body: any = await res.json();
     const out = { open: body.is_open === true, next_open: body.next_open ?? null };
