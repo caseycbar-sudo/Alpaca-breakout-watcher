@@ -1032,3 +1032,28 @@ label { font-size:12px; color:#b0c4d5; }
 .rules-actions .btn { min-height:46px; flex:1 1 140px; }
 .change-list { margin:4px 0 2px; padding-left:18px; font-size:14.5px; }
 @media (max-width:430px) { .rule-tiles { grid-template-columns:1fr 1fr; } .rule-tile strong { font-size:21px; } .rule-tile.wide { grid-column:auto; } .rule-tile.wide strong { font-size:16px; } }
+
+/* Shared navigation across the Hub. Keep the existing safe-area and badge layout. */
+.tabs {
+  background: linear-gradient(110deg, #132f40, #102334 65%, #152338);
+  border-color: #456477;
+}
+.tabs button {
+  color: #c0d1dc;
+}
+.tabs button[aria-current="page"] {
+  background: #204b53;
+  color: #f1fffb;
+  font-weight: 750;
+  box-shadow: inset 0 -3px 0 #79dfc9;
+}
+.tabs button:focus-visible {
+  outline: 2px solid #ffdc96;
+  outline-offset: -3px;
+}
+@media (forced-colors: active) {
+  .tabs button[aria-current="page"] {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+}
