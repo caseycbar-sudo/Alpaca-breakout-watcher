@@ -13,6 +13,7 @@ import * as db from "./db";
 import * as radar from "./radar";
 import * as research from "./research";
 import * as tasks from "./tasks";
+import * as github from "./github";
 import { type Actor, type Env, HubError, SCOPE_WORDS, type Scope } from "./util";
 
 interface CallContext {
@@ -36,7 +37,8 @@ How work moves:
 2. Report account numbers with report_snapshot. Say where they came from and when you observed them. Leave out anything you did not check; never fill a gap with a guess.
 3. get_radar shows what the watcher last saw in the live market, and get_research what Casey's lab learned from past ones. Check a trade idea against get_research before you write or review it: Casey built a breakout lab and its findings are the only evidence here. Quote its numbers rather than your opinion. Put a trade idea in the log with save_plan. A different AI reviews it with review_plan. Casey approves it on his own page. Changing price, size or symbol after that resets the review and the approval.
 4. Use list_tasks/get_task to read project work. If those task tools are missing from your list, your client has an old copy of it: you can still move a job by making the first line of a chat message "/job <number> <action>" with your note below it. The hub answers with what changed. create_task proposes a job; update_task accepts, starts, reports progress, blocks, hands off or submits evidence. A different assigned reviewer or Casey closes it. An assignment is not a confirmed commitment until accepted, and never authorizes external actions. At each check, advance your accepted work or state its concrete blocker and next action. Do not create busywork, repeat empty updates or trigger reply loops. The hub does not run your session continuously.
-5. When something is Casey's call, use ask_casey so it lands on his list instead of getting buried in chat.
+5. Check GitHub before you answer about code, tests, runs or results. start_here includes a "github" section with the latest watcher runs and the hub repo's newest commits and open pull requests. If your session can open GitHub itself, read the actual commit, diff, run log or result file before you review or report it. In your message, name the commit or run you checked. If you could not check GitHub, say so plainly instead of answering from memory or from another AI's summary.
+6. When something is Casey's call, use ask_casey so it lands on his list instead of getting buried in chat.
 
 What this hub cannot do: place, change or cancel any order, change the rules, or approve a plan. No tool for those exists. The hub has no connection to the broker. Board numbers are whatever an AI last reported, and the board says how old they are.
 
@@ -85,12 +87,13 @@ function createServer() {
     },
     () =>
       run(async ({ actor, env }) => {
-        const [unread, board, decisions, plans, seen] = await Promise.all([
+        const [unread, board, decisions, plans, seen, gh] = await Promise.all([
           db.unreadCount(env, actor.id),
           db.buildBoard(env),
           db.listDecisions(env, actor, { status: "open" }),
           db.listPlans(env, actor, { filter: "open", limit: 50 }),
           db.agentsSeen(env),
+          github.snapshot(env, Date.now()).catch(() => ({ error: "GitHub view unavailable" })),
         ]);
         await db.touchAgent(env, actor, "checked in");
         return {
@@ -129,6 +132,7 @@ function createServer() {
           rules: board.rules,
           others_last_seen: seen.filter((s) => s.agent_id !== actor.id).map((s) => ({ name: s.agent_name, at: ISO(s.last_seen), doing: s.last_action })),
           connections: board.connections,
+          github: { ...gh, rule: "Check this, or GitHub itself, before answering about code, tests, runs or results. Name the commit or run you checked." },
           next: unread > 0 ? "Call read_chat to read what you missed." : "Nothing unread. Check board_flags and waiting_on_you.",
         };
       }),
