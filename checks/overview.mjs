@@ -235,9 +235,13 @@ test('the live clock never claims the prices are live', () => {
 test('the account total sits above the workspace deck, not below it', () => {
   // activityDeck is gone: it duplicated the Chat and Team tabs in full and took
   // 1262px of a 3649px page. What remains is the order that matters.
+  // Since the Now redesign (#817-#823) the deck lives in the folded "more" block,
+  // which renders after the visible body. Either way the balance comes first.
   const body = appJsSource.slice(appJsSource.indexOf('<div class="v2 command-view">'));
-  const order = ['${hero}', '${workspaceDeck()}'].map((s) => body.indexOf(s));
-  assert.ok(order[0] > -1 && order[0] < order[1], 'Casey should not scroll past a headline to reach his balance');
+  const more = appJsSource.slice(appJsSource.indexOf('const more = `'), appJsSource.indexOf('<div class="v2 command-view">'));
+  const hero = body.indexOf('${hero}'), folded = body.indexOf('${more}');
+  assert.ok(hero > -1 && folded > hero, 'Casey should not scroll past a headline to reach his balance');
+  assert.ok(more.includes('${workspaceDeck()}'), 'the workspace deck is folded below, not above the balance');
 });
 
 test('the Overview does not grow back into a page of signposts', () => {

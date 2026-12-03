@@ -20,6 +20,9 @@ export interface Env {
    * schedule keeps dropping. A secret: never logged, never returned.
    */
   GITHUB_RUN_TOKEN?: string;
+  /** Casey's Alpaca market-data key pair, for the 15-second tickers. Secrets. */
+  ALPACA_KEY_ID?: string;
+  ALPACA_SECRET_KEY?: string;
 }
 
 export const SCOPES = ["hub:read", "hub:chat", "hub:log", "hub:snapshot"] as const;

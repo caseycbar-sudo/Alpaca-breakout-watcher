@@ -1032,3 +1032,53 @@ label { font-size:12px; color:#b0c4d5; }
 .rules-actions .btn { min-height:46px; flex:1 1 140px; }
 .change-list { margin:4px 0 2px; padding-left:18px; font-size:14.5px; }
 @media (max-width:430px) { .rule-tiles { grid-template-columns:1fr 1fr; } .rule-tile strong { font-size:21px; } .rule-tile.wide { grid-column:auto; } .rule-tile.wide strong { font-size:16px; } }
+
+/* Now screen and lab notebook (plan #817-#823) */
+.now .now-tile { margin-top: 10px; padding: 14px 16px; border-radius: 14px; border: 1px solid var(--edge); background: #0b2233; }
+.now .now-tile h3 { font-size: 12.5px; color: var(--t2); margin: 0 0 4px; font-weight: 600; }
+.now-big { font-size: 20px; font-weight: 700; color: var(--t1); }
+.now-scan[data-scan="missing"], .now-scan[data-scan="stalled"] { border-color: #b08a3e; background: #2a2616; }
+.now-scan[data-scan="matches"] { border-color: #3ee6b0; }
+.now-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 10px 0 0; }
+.now-facts dt { font-size: 11.5px; color: var(--t3); }
+.now-facts dd { margin: 2px 0 0; font-size: 14px; color: var(--t1); font-weight: 600; }
+.now-off { margin-top: 12px; padding: 12px 14px; border-radius: 12px; border: 1px dashed var(--edge-2); color: var(--t2); }
+.tick-head { margin: 14px 0 8px; font-size: 12.5px; color: var(--t2); }
+.tick-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.tk { display: flex; flex-direction: column; gap: 2px; padding: 11px 12px; border-radius: 12px; border: 1px solid var(--edge); background: #0d2a3d; }
+.tk b { font-size: 15px; color: var(--t1); }
+.tick-price { font-size: 19px; font-weight: 700; color: var(--t1); }
+.tick-pct, .tick-vol, .tick-level { font-size: 12.5px; color: var(--t2); }
+.tk[data-tick="up"] .tick-pct { color: var(--g1); }
+.tk[data-tick="down"] .tick-pct { color: var(--warm); }
+.tk[data-tick="stale"] { opacity: .75; border-style: dashed; }
+.tk[data-crossed] { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold) inset; }
+.tick-level[data-side="above"] { color: var(--g1); }
+.tick-time { font-size: 11px; color: var(--t3); margin-top: 3px; }
+.notebook .exp-card { margin-top: 12px; padding: 14px 16px; border-radius: 14px; border: 1px solid var(--edge); background: #0b2233; }
+.exp-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.exp-head h3 { font-size: 15.5px; color: var(--t1); margin: 0; }
+.exp-stage { font-size: 12px; font-weight: 700; color: var(--gold); white-space: nowrap; }
+.exp-card[data-stage="retired"] .exp-stage { color: var(--warm); }
+.stage-track { display: flex; flex-wrap: wrap; gap: 4px; list-style: none; padding: 0; margin: 10px 0; }
+.stage-track li { font-size: 11px; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--edge); color: var(--t3); }
+.stage-track li.done { color: var(--t1); border-color: var(--edge-2); }
+.stage-track li.here { color: #04243d; background: var(--g1); border-color: var(--g1); font-weight: 700; }
+.stage-track li.off { text-decoration: line-through; }
+.exp-claim { font-size: 14px; color: var(--t2); }
+.exp-result { margin-top: 8px; font-size: 14.5px; color: var(--t1); font-weight: 600; }
+.exp-retired { color: var(--warm); font-size: 13.5px; }
+.exp-facts { display: grid; gap: 8px; margin: 12px 0 0; }
+.exp-facts dt { font-size: 11.5px; color: var(--t3); }
+.exp-facts dd { margin: 2px 0 0; font-size: 13.5px; color: var(--t1); overflow-wrap: anywhere; }
+.exp-table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 13px; }
+.exp-table th, .exp-table td { text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--edge); color: var(--t1); }
+.exp-table thead th { color: var(--t3); font-weight: 600; }
+.exp-table th:first-child, .exp-table td:first-child { text-align: left; }
+.exp-lessons h4 { margin: 12px 0 4px; font-size: 13px; color: var(--t2); }
+.lesson-list { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 6px; }
+.lesson-list li span { color: var(--t1); font-size: 14px; }
+.lesson-list li small { display: block; color: var(--t3); font-size: 11.5px; }
+.ov-more > summary { cursor: pointer; font-weight: 650; color: var(--t1); }
+.ov-more-body { display: grid; gap: 14px; margin-top: 14px; }
+@media (max-width: 520px) { .now-facts { grid-template-columns: 1fr 1fr; } .exp-table { font-size: 12px; } }
