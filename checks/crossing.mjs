@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 const src = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
 const body = src.slice(src.indexOf('function markCrossings'), src.indexOf('function tickTime'));
 const markCrossings = new Function(`${body}; return markCrossings;`)();
-const tile = (side, t, stale = false) => ({ symbol: 'SPY', side, trade_at: t, stale });
+const tile = (side, t, stale = false, level = 700) => ({ symbol: 'SPY', side, trade_at: t, stale, breakout_level: level });
 
 test('first load shows only above or below', () => {
   const h = {};
@@ -43,5 +43,17 @@ test('a new session does not cross from yesterday', () => {
   const h = {};
   markCrossings([tile('below', '2026-12-02T20:59:00Z')], h, true);
   const [t] = markCrossings([tile('above', '2026-12-03T14:31:00Z')], h, false);
+  assert.equal(t.crossed, null);
+});
+test('an older trade arriving late does not cross', () => {
+  const h = {};
+  markCrossings([tile('below', '2026-12-03T15:00:20Z')], h, true);
+  const [t] = markCrossings([tile('above', '2026-12-03T15:00:05Z')], h, false);
+  assert.equal(t.crossed, null);
+});
+test('a revised breakout level resets instead of crossing', () => {
+  const h = {};
+  markCrossings([tile('below', '2026-12-03T15:00:01Z', false, 700)], h, true);
+  const [t] = markCrossings([tile('above', '2026-12-03T15:00:16Z', false, 690)], h, false);
   assert.equal(t.crossed, null);
 });

@@ -98,11 +98,14 @@ const CLOCK_TTL_MS = 60_000;
  * included)? Cached for a minute. If the clock cannot be read, the answer is
  * "unknown" and the caller treats it as closed: no prices rather than guesses.
  */
-export async function marketOpen(env: Env, nowMs: number, fetcher: typeof fetch = fetch): Promise<{ open: boolean | null; next_open: string | null }> {
+export async function marketOpen(env: Env, nowMs: number, fetcher: typeof fetch = fetch): Promise<{ open: boolean | null; next_open: string | null; next_close?: string | null }> {
   const cached = await getSetting(env, CLOCK_KEY).catch(() => null);
   if (cached) {
     const c = JSON.parse(cached);
-    if (nowMs - c.at < CLOCK_TTL_MS) return { open: c.open, next_open: c.next_open };
+    // Never trust a cached "open" past the reported close (ChatGPT #830).
+    const closeMs = Date.parse(c.next_close ?? "");
+    const pastClose = c.open && Number.isFinite(closeMs) && nowMs >= closeMs;
+    if (nowMs - c.at < CLOCK_TTL_MS && !pastClose) return { open: c.open, next_open: c.next_open, next_close: c.next_close ?? null };
   }
   try {
     // A live-account key answers on api., a paper-account key only on paper-api.
@@ -110,7 +113,7 @@ export async function marketOpen(env: Env, nowMs: number, fetcher: typeof fetch 
     if (!res.ok) res = await fetcher("https://paper-api.alpaca.markets/v2/clock", { headers: headers(env) });
     if (!res.ok) return { open: null, next_open: null };
     const body: any = await res.json();
-    const out = { open: body.is_open === true, next_open: body.next_open ?? null };
+    const out = { open: body.is_open === true, next_open: body.next_open ?? null, next_close: body.next_close ?? null };
     await setSetting(env, CLOCK_KEY, JSON.stringify({ at: nowMs, ...out })).catch(() => undefined);
     return out;
   } catch {
@@ -118,16 +121,32 @@ export async function marketOpen(env: Env, nowMs: number, fetcher: typeof fetch 
   }
 }
 
+// Requests that miss the cache at the same moment in the same Worker instance
+// share one upstream fetch. Limit, stated plainly (ChatGPT #830): Cloudflare can
+// run more than one instance, and D1 has no lock, so two instances that miss
+// together can still each call Alpaca once. The cache bounds this to a handful
+// of calls per 15 seconds; it is not a strict one-call guarantee.
+let inFlight: Promise<any> | null = null;
+
 export async function forOwner(env: Env, nowMs: number, fetcher: typeof fetch = fetch) {
-  // One upstream fetch per 15 seconds however many pages are open (ChatGPT #827).
   const cached = await getSetting(env, CACHE_KEY).catch(() => null);
   if (cached) {
     const c = JSON.parse(cached);
-    if (nowMs - Date.parse(c.fetched_at) < TTL_MS) return { ...c, cached: true };
+    const closeMs = Date.parse(c.session_close ?? "");
+    const pastClose = Number.isFinite(closeMs) && nowMs >= closeMs;
+    if (nowMs - Date.parse(c.fetched_at) < TTL_MS && !pastClose) return { ...c, cached: true };
   }
-  const result = await fetchFresh(env, nowMs, fetcher);
-  if (result.state !== "no_key") await setSetting(env, CACHE_KEY, JSON.stringify(result)).catch(() => undefined);
-  return result;
+  if (inFlight) return inFlight;
+  inFlight = (async () => {
+    try {
+      const result = await fetchFresh(env, nowMs, fetcher);
+      if (result.state !== "no_key") await setSetting(env, CACHE_KEY, JSON.stringify(result)).catch(() => undefined);
+      return result;
+    } finally {
+      inFlight = null;
+    }
+  })();
+  return inFlight;
 }
 
 async function fetchFresh(env: Env, nowMs: number, fetcher: typeof fetch): Promise<any> {
@@ -172,7 +191,7 @@ async function fetchFresh(env: Env, nowMs: number, fetcher: typeof fetch): Promi
         stale,
       };
     });
-    return { ...base, state: "ok", tiles };
+    return { ...base, state: "ok", session_close: clock.next_close ?? null, tiles };
   } catch {
     return { ...base, state: "error", tiles: [], message: "Could not reach Alpaca. No prices are shown rather than old ones." };
   }

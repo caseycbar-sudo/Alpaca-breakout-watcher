@@ -61,3 +61,26 @@ describe("15-second market data", () => {
     expect(sessionOpenByClock(at("2026-12-05T15:00:00Z"))).toBe(false);
   });
 });
+
+describe("caches end at the close", () => {
+  it("two simultaneous misses share one upstream fetch", async () => {
+    const calls: string[] = [];
+    const f = fakeAlpaca(true, calls);
+    await Promise.all([forOwner(keyed(), at("2026-12-03T17:00:00Z"), f), forOwner(keyed(), at("2026-12-03T17:00:00Z"), f)]);
+    expect(calls.filter((u) => u.includes("snapshots")).length).toBe(1);
+  });
+  it("a cached open clock is not trusted past the reported close", async () => {
+    const calls: string[] = [];
+    let open = true;
+    const f = (async (u: string) => {
+      calls.push(u);
+      if (u.includes("/v2/clock")) return json({ is_open: open, next_open: "2026-12-04T14:30:00Z", next_close: "2026-12-03T21:00:00Z" });
+      if (u.includes("snapshots")) return json({});
+      return json({ bars: {} });
+    }) as any;
+    await forOwner(keyed(), at("2026-12-03T20:59:50Z"), f);
+    open = false;
+    const r: any = await forOwner(keyed(), at("2026-12-03T21:00:05Z"), f);
+    expect(r.state).toBe("closed");
+  });
+});

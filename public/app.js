@@ -494,9 +494,13 @@
     for (const t of tiles) {
       const prev = hist[t.symbol];
       t.crossed = null;
-      if (!gap && prev && !t.stale && t.side && prev.side && prev.trade_at !== t.trade_at && prev.side !== t.side
+      // ChatGPT #830: the newer trade must be strictly later, and the level the
+      // same; out-of-order data or a revised level resets instead of crossing.
+      const later = prev && Date.parse(t.trade_at) > Date.parse(prev.trade_at);
+      const sameLevel = prev && prev.level === t.breakout_level;
+      if (!gap && prev && !t.stale && t.side && prev.side && later && sameLevel && prev.side !== t.side
           && String(prev.trade_at).slice(0, 10) === String(t.trade_at).slice(0, 10)) t.crossed = t.side === "above" ? "up" : "down";
-      hist[t.symbol] = t.stale || !t.side ? null : { side: t.side, trade_at: t.trade_at };
+      hist[t.symbol] = t.stale || !t.side ? null : { side: t.side, trade_at: t.trade_at, level: t.breakout_level };
     }
     return tiles;
   }
