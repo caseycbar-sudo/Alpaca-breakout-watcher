@@ -1197,3 +1197,6 @@ body::before { content: ""; position: fixed; inset: 0 0 auto 0; height: 4px; bac
 @media (min-width: 1280px) { .term-grid { grid-template-columns: minmax(240px, 290px) minmax(0, 1fr) minmax(300px, 360px); } .term-col:last-child { grid-column: auto; } .term-chart { height: 340px; } }
 @media (max-width: 759px) { .term-grid > .term-col:first-child { order: 2; } .term-grid > .term-col:last-child { order: 3; } }
 @media (max-width: 520px) { .term-chart { height: 240px; } .chart-level { margin-left: 0; } .feed li { grid-template-columns: 52px minmax(0, 1fr); } .feed-label { grid-column: 2; } }
+/* Lightweight Charts injects these rules for its attribution logo in an inline
+   <style>, which the hub's CSP blocks; the same rules live here instead. */
+a#tv-attr-logo { --fill: #D1D4DC; --stroke: #131722; position: absolute; left: 10px; bottom: 10px; height: 19px; width: 35px; margin: 0; padding: 0; border: 0; z-index: 3; }
