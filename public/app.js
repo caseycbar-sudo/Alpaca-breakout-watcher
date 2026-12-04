@@ -567,7 +567,7 @@
     return `<p class="tick-head">${esc(d.label)} from ${esc(String(d.feed).toUpperCase())}. Hub fetched ${esc(tickTime(d.fetched_at))}.
       ${d.session_open_by_clock ? "" : "Market closed: these are the last prices."}</p>
       <div class="tick-grid">${d.tiles.map(tickTile).join("")}</div>
-      <p class="quiet small-copy">For watching, not a buy signal. The lab shows this breakout setup losing money.</p>`;
+      <p class="quiet small-copy">For watching only, not a signal to trade. The lab shows this breakout setup losing money.</p>`;
   }
 
   function lessonList(lessons) {
@@ -622,6 +622,118 @@
     return `<section class="v2-card now" id="now"><h2>Now</h2>
       ${scanTile()}
       <div id="now-ticks">${tickGrid()}</div>
+    </section>`;
+  }
+
+  // ---------------------------------------------------------------- Terminal
+  // Casey's chosen design (4 Dec): a trading terminal with the AI team room
+  // beside it. Watchlist left, chart and scanner feed in the middle, the team
+  // on the right. Everything here is for watching: no order path exists.
+  const TERM_HIST = {};   // symbol -> [{t, p}] fresh prices seen this session, for sparklines
+  let TERM_PICK = null;   // symbol in the chart
+  const TERM_EVENTS = []; // crossings seen this session, newest first
+
+  function sparkPoints(rows) {
+    if (!rows || rows.length < 2) return "";
+    const ps = rows.map((r) => r.p), lo = Math.min(...ps), hi = Math.max(...ps), span = hi - lo || 1;
+    return rows.map((r, i) => `${Math.round((i / (rows.length - 1)) * 100)},${Math.round(22 - ((r.p - lo) / span) * 20)}`).join(" ");
+  }
+
+  function termTiles() {
+    const d = typeof TICKS !== "undefined" ? TICKS : null;
+    return d && d.state === "ok" ? d.tiles : [];
+  }
+
+  function watchList() {
+    const d = typeof TICKS !== "undefined" ? TICKS : null;
+    if (!d) return `<p class="quiet">Loading prices…</p>`;
+    if (d.state !== "ok") return `<p class="now-off">${esc(d.message || "No prices right now.")}</p>`;
+    if (!d.tiles.length) return `<p class="quiet">No symbols to watch yet.</p>`;
+    const pick = TERM_PICK || d.tiles[0].symbol;
+    return `<ul class="wl">${d.tiles.map((t) => {
+      const hist = typeof TERM_HIST !== "undefined" ? TERM_HIST[t.symbol] : null;
+      const pts = sparkPoints(hist);
+      const dir = t.stale || t.price === null ? "stale" : t.day_change_pct === null ? "" : t.day_change_pct >= 0 ? "up" : "down";
+      return `<li><button type="button" class="wl-row" data-pick-symbol="${esc(t.symbol)}" aria-pressed="${t.symbol === pick}" data-dir="${dir}">
+        <span class="wl-sym">${esc(t.symbol)}${t.why?.includes("held") ? ` <small>HELD</small>` : ""}</span>
+        <span class="wl-price num">${t.stale || t.price === null ? "no fresh price" : esc(money(t.price))}</span>
+        <svg class="wl-spark" viewBox="0 0 100 24" aria-hidden="true">${pts ? `<polyline points="${pts}"></polyline>` : ""}</svg>
+        <span class="wl-pct num">${t.day_change_pct === null || t.stale ? "" : `${t.day_change_pct >= 0 ? "+" : ""}${esc(String(t.day_change_pct))}%`}</span>
+      </button></li>`;
+    }).join("")}</ul>
+    <p class="quiet small-copy">${esc(d.label)} from ${esc(String(d.feed).toUpperCase())}, fetched ${esc(tickTime(d.fetched_at))}.</p>`;
+  }
+
+  function chartHead() {
+    const tiles = termTiles();
+    const t = tiles.find((x) => x.symbol === TERM_PICK) || tiles[0];
+    if (!t) return `<h2 class="chart-sym">Chart</h2><p class="quiet">The chart fills in once prices are coming in.</p>`;
+    const side = t.breakout_level === null ? "Breakout level after 9:35 ET"
+      : t.stale ? "Price not fresh" : `${t.side === "above" ? "Above" : "Below"} breakout level ${money(t.breakout_level)}`;
+    return `<div class="chart-head">
+      <h2 class="chart-sym">${esc(t.symbol)}</h2>
+      <span class="chart-price num">${t.price === null || t.stale ? "–" : esc(money(t.price))}</span>
+      <span class="chart-pct num" data-dir="${t.day_change_pct >= 0 ? "up" : "down"}">${t.day_change_pct === null || t.stale ? "" : `${t.day_change_pct >= 0 ? "+" : ""}${esc(String(t.day_change_pct))}% today`}</span>
+      <span class="chart-level" data-side="${esc(t.side || "")}">${esc(side)}</span>
+    </div>`;
+  }
+
+  function chartCard() {
+    return `<section class="term-card">
+      <div id="term-chart-head">${chartHead()}</div>
+      <div id="term-chart" class="term-chart" aria-label="Price chart for the selected symbol"></div>
+      <p class="quiet small-copy" id="term-chart-note">For watching only, not a signal to trade. The lab shows this breakout setup losing money.</p>
+    </section>`;
+  }
+
+  function scanFeed() {
+    const rows = [];
+    for (const e of (typeof TERM_EVENTS !== "undefined" ? TERM_EVENTS : []).slice(0, 6)) rows.push(e);
+    const r = S.radar;
+    if (r && r.generated_at) {
+      const cov = r.coverage;
+      const checked = cov ? `, ${cov.symbols_scanned} checked` : "";
+      rows.push({ at: r.generated_at, kind: r.candidate_count ? "match" : "scan",
+        text: r.candidate_count ? `Scan found ${count(r.candidate_count, "match", "matches")}${checked}: ${(r.candidates || []).map((c) => c.symbol).join(", ")}`
+          : `Scan found no matches${checked}.`,
+        label: r.candidate_count ? "Check the rules" : "Nothing passed" });
+    }
+    for (const f of (S.filings?.items || []).slice(0, 3)) {
+      rows.push({ at: f.accepted_at, kind: "filing", text: `SEC filing: ${f.company}. ${describeFilingItems(f.items)}`, label: "Filing", url: f.url });
+    }
+    rows.sort((a, b) => Date.parse(b.at || 0) - Date.parse(a.at || 0));
+    return `<section class="term-card">
+      ${scanTile()}
+      ${rows.length ? `<ul class="feed">${rows.slice(0, 8).map((e) => `<li data-kind="${esc(e.kind)}">
+        <span class="feed-time num">${esc(tickTime(e.at).replace(/:\d\d(?= )/, ""))}</span>
+        <span class="feed-text">${e.url ? `<a href="${esc(e.url)}" target="_blank" rel="noopener noreferrer">${esc(e.text)}</a>` : esc(e.text)}</span>
+        <span class="feed-label">${esc(e.label)}</span></li>`).join("")}</ul>` : `<p class="quiet">Nothing in the feed yet today.</p>`}
+    </section>`;
+  }
+
+  function plainText(md, n) {
+    const t = String(md || "").replace(/[*_`#>]/g, "").replace(/\s+/g, " ").trim();
+    return t.length > n ? `${t.slice(0, n - 1)}…` : t;
+  }
+
+  function teamRoom() {
+    const status = S.team_status || {};
+    const ais = (S.connections || []).filter((c) => c.agent_id);
+    const cards = ais.map((a) => {
+      const st = status[a.agent_id];
+      const ageS = (at) => (Number.isFinite(at) ? sinceWords(Math.max(0, Math.round(((S.server_time || Date.now()) - at) / 1000))) : null);
+      const doing = st?.doing ? `${st.doing}` : a.last_action ? `Last: ${a.last_action}` : "Nothing recorded yet";
+      const when = ageS(st?.at ?? a.last_seen);
+      return `<li class="ai-card" data-ai="${esc(a.agent_id)}">
+        <span class="ai-badge" aria-hidden="true">${esc((a.agent_name || "?").slice(0, 1))}</span>
+        <div><b>${esc(a.agent_name)}</b>${when ? ` <span class="ai-age">${esc(when)}</span>` : ""}<p>${esc(doing)}</p></div></li>`;
+    }).join("");
+    const talk = (S.chat?.messages || []).filter((m) => m.author_kind !== "system").slice(-3);
+    return `<section class="term-card"><div class="deck-row"><h2>Team room</h2></div>
+      ${cards ? `<ul class="ai-list">${cards}</ul>` : `<p class="quiet">No AI is connected yet.</p>`}
+      <h3 class="v2-sub">Talk</h3>
+      <ul class="talk">${talk.map((m) => `<li><b>${esc(m.author_kind === "owner" ? "You" : m.author_name)}</b> ${esc(plainText(m.body, 160))}</li>`).join("")}</ul>
+      <button type="button" class="v2-more" data-tab-link="chat">Open the chat</button>
     </section>`;
   }
 
@@ -756,17 +868,25 @@
     // Plan #817-#823: needs-you first, then the Now screen and the notebook.
     // Everything that used to fill this page is still here, folded below, so no
     // state or warning disappears; it just stops crowding the first screen.
-    return `<div class="v2 command-view">
-      <div class="ov-col">
+    return `<div class="v2 command-view terminal">
       ${alert}
       ${needed}
       ${flagList}
+      <div class="term-grid">
+      <section class="term-col" aria-label="Watchlist">
       ${hero}
+      <h2 class="term-h">Watchlist</h2>
+      <div id="term-watch">${watchList()}</div>
+      </section>
+      <section class="term-col" aria-label="Chart and scanner feed">
+      ${chartCard()}
+      ${scanFeed()}
+      </section>
+      <aside class="term-col" aria-label="Team room">
+      ${teamRoom()}
+      </aside>
+      </div>
       ${notebookPanel(false)}
-      </div>
-      <div class="ov-col">
-      ${nowPanel()}
-      </div>
       ${more}
     </div>`;
   }
@@ -1836,6 +1956,7 @@
       if (researchCostResult) $("#research-cost-result").textContent = researchCostResult;
     }
     lastRendered = { key, tab };
+    if (tab === "today") mountChart();
     measureChrome();
     if (tab === "chat") {
       if (draft) $("#composer textarea").value = draft;
@@ -1932,6 +2053,11 @@
   view.addEventListener("click", async (e) => {
     const t = e.target.closest("button, a");
     if (!t) return;
+    if (t.dataset.pickSymbol) {
+      TERM_PICK = t.dataset.pickSymbol;
+      termAfterTicks(TICKS || { state: "none", tiles: [] });
+      return;
+    }
     if (t.hasAttribute("data-rules-edit") || t.hasAttribute("data-rules-cancel")) {
       const form = $("#rules-form"), edit = $("[data-rules-edit]");
       const open = t.hasAttribute("data-rules-edit");
@@ -2218,10 +2344,107 @@
     const now = Date.now();
     markCrossings(d.tiles || [], TICK_HIST, !TICKS_AT || now - TICKS_AT > 45000);
     TICKS = d; TICKS_AT = now;
-    const box = document.getElementById("now-ticks");
-    if (box) box.innerHTML = tickGrid();
+    termAfterTicks(d);
   }
   setInterval(pollTicks, 15000);
+
+  // Terminal: keep a short price history per symbol for the sparklines and the
+  // chart, log crossings as feed events, and patch only the parts that changed
+  // so a 15-second update never wipes the page or what Casey is reading.
+  function termAfterTicks(d) {
+    if (d.state === "ok") {
+      for (const t of d.tiles) {
+        if (t.stale || t.price === null) continue;
+        const rows = TERM_HIST[t.symbol] || (TERM_HIST[t.symbol] = []);
+        const at = Date.parse(t.trade_at);
+        if (!rows.length || at > rows[rows.length - 1].t) rows.push({ t: at, p: t.price });
+        if (rows.length > 400) rows.shift();
+        if (t.crossed) TERM_EVENTS.unshift({ at: t.trade_at, kind: "cross", label: "Watch only",
+          text: `${t.symbol} crossed ${t.crossed === "up" ? "above" : "below"} its breakout level ${money(t.breakout_level)}.` });
+      }
+      if (!TERM_PICK && d.tiles[0]) TERM_PICK = d.tiles[0].symbol;
+    }
+    const wl = document.getElementById("term-watch");
+    if (wl) wl.innerHTML = watchList();
+    const head = document.getElementById("term-chart-head");
+    if (head) head.innerHTML = chartHead();
+    const box = document.getElementById("now-ticks");
+    if (box) box.innerHTML = tickGrid();
+    updateChart();
+  }
+
+  // The chart is TradingView's open-source Lightweight Charts (Apache 2.0,
+  // public/vendor). Session prices drawn as a line; the breakout level as a
+  // dashed gold line; crossings as markers. If the library is missing the card
+  // says so instead of drawing nothing.
+  let CHART = null, SERIES = null, LEVEL = null, CHART_EL = null, CHART_SYM = null;
+  // Today's 5-minute bars from GET /api/bars (job #34's contract), per symbol,
+  // refreshed at most every 5 minutes. Missing endpoint or a failure leaves the
+  // chart on the prices seen since the page opened, and the note says which.
+  const BARS = {};
+  async function loadBars(symbol) {
+    const have = BARS[symbol];
+    if (have && Date.now() - have.at < 300000) return;
+    BARS[symbol] = { at: Date.now(), rows: have?.rows || [], state: have?.state || "loading" };
+    try {
+      const d = await api(`/api/bars?symbol=${encodeURIComponent(symbol)}`);
+      const rows = (d && d.state === "ok" && Array.isArray(d.bars) ? d.bars : [])
+        .map((b) => ({ time: Math.floor(Date.parse(b.t) / 1000), value: Number(b.c) }))
+        .filter((r) => Number.isFinite(r.time) && Number.isFinite(r.value));
+      BARS[symbol] = { at: Date.now(), rows, state: rows.length ? "ok" : (d?.state || "empty"), feed: d?.feed };
+    } catch {
+      BARS[symbol] = { at: Date.now(), rows: [], state: "unavailable" };
+    }
+    updateChart();
+  }
+  function mountChart() {
+    const el = document.getElementById("term-chart");
+    if (!el) return;
+    if (!globalThis.LightweightCharts) { el.textContent = "The chart library did not load."; return; }
+    if (CHART && CHART_EL === el) return updateChart();
+    if (CHART) { try { CHART.remove(); } catch {} }
+    CHART_EL = el;
+    CHART = globalThis.LightweightCharts.createChart(el, {
+      autoSize: true,
+      layout: { background: { color: "transparent" }, textColor: "#9cc3dd", fontFamily: "inherit" },
+      grid: { vertLines: { color: "rgba(60,120,170,.18)" }, horzLines: { color: "rgba(60,120,170,.18)" } },
+      rightPriceScale: { borderColor: "#23628f" },
+      timeScale: { borderColor: "#23628f", timeVisible: true, secondsVisible: false,
+        tickMarkFormatter: (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) },
+      localization: { timeFormatter: (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) },
+      crosshair: { mode: 0 },
+    });
+    SERIES = CHART.addAreaSeries({ lineColor: "#4fb6ff", topColor: "rgba(79,182,255,.35)", bottomColor: "rgba(79,182,255,0)", lineWidth: 2, priceLineVisible: false });
+    LEVEL = null; CHART_SYM = null;
+    updateChart();
+  }
+
+  function updateChart() {
+    if (!CHART || !SERIES || !document.body.contains(CHART_EL)) return;
+    const tiles = termTiles();
+    const t = tiles.find((x) => x.symbol === TERM_PICK) || tiles[0];
+    const note = document.getElementById("term-chart-note");
+    if (!t) { SERIES.setData([]); return; }
+    if (!BARS[t.symbol]) loadBars(t.symbol);
+    const bars = BARS[t.symbol]?.rows || [];
+    const lastBar = bars.length ? bars[bars.length - 1].time : 0;
+    const ticks = (TERM_HIST[t.symbol] || []).map((r) => ({ time: Math.floor(r.t / 1000), value: r.p })).filter((r) => r.time > lastBar);
+    const rows = bars.concat(ticks);
+    const dedup = rows.filter((r, i) => i === 0 || r.time > rows[i - 1].time);
+    SERIES.setData(dedup);
+    if (LEVEL) { SERIES.removePriceLine(LEVEL); LEVEL = null; }
+    if (t.breakout_level !== null) LEVEL = SERIES.createPriceLine({ price: t.breakout_level, color: "#f5c451", lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: "breakout" });
+    const marks = TERM_EVENTS.filter((e) => e.kind === "cross" && e.text.startsWith(`${t.symbol} `))
+      .map((e) => ({ time: Math.floor(Date.parse(e.at) / 1000), position: "aboveBar", color: "#f5c451", shape: "circle", text: "crossed" }))
+      .filter((m) => dedup.some((r) => r.time === m.time)).sort((a, b) => a.time - b.time);
+    SERIES.setMarkers(marks);
+    if (CHART_SYM !== t.symbol) { CHART.timeScale().fitContent(); CHART_SYM = t.symbol; }
+    if (note) note.textContent = bars.length
+      ? `Today's 5-minute bars from ${String(BARS[t.symbol].feed || "IEX").toUpperCase()}, then 15-second prices. For watching only: the lab shows this breakout setup losing money.`
+      : dedup.length < 2
+        ? "No bar history for today yet. The line builds up from prices seen since this page opened. For watching only."
+        : "No bar history for today yet; showing prices seen since this page opened. For watching only.";
+  }
 
   refresh(true).then(pollTicks);
 })();

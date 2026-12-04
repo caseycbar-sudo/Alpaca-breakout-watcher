@@ -33,7 +33,7 @@ const CSP_CONSENT =
  *  leaves app.js identical, so the stylesheet URL would not have moved and the bug
  *  would have survived its own fix. Each file now carries its own content's stamp.
  */
-const ASSET_PATHS = ["/app.js", "/app.css", "/research-desk.js"] as const;
+const ASSET_PATHS = ["/app.js", "/app.css", "/research-desk.js", "/vendor/lightweight-charts.js"] as const;
 type AssetPath = (typeof ASSET_PATHS)[number];
 let assetStamps: Partial<Record<AssetPath, string>> | null = null;
 
@@ -91,7 +91,7 @@ function page(title: string, body: string, opts: { script?: boolean; status?: nu
 <body>
 ${previewLabel ? PREVIEW_BANNER : ""}
 ${body}
-${opts.script ? `<script src="/research-desk.js${stamp("/research-desk.js")}" defer></script><script src="/app.js${stamp("/app.js")}" defer></script>` : ""}
+${opts.script ? `<script src="/vendor/lightweight-charts.js${stamp("/vendor/lightweight-charts.js")}" defer></script><script src="/research-desk.js${stamp("/research-desk.js")}" defer></script><script src="/app.js${stamp("/app.js")}" defer></script>` : ""}
 </body>
 </html>`;
   const headers = new Headers(opts.headers);
@@ -110,7 +110,7 @@ export function appShell(): Response {
   </header>
   <main id="view" class="view" tabindex="-1"><p class="quiet pad">Loading the hub…</p></main>
   <nav class="tabs" aria-label="Sections">
-    <button type="button" data-tab="today" aria-current="page"><span class="nav-icon" aria-hidden="true">◈</span>Overview<span class="badge" id="badge-today" hidden></span></button>
+    <button type="button" data-tab="today" aria-current="page"><span class="nav-icon" aria-hidden="true">◈</span>Terminal<span class="badge" id="badge-today" hidden></span></button>
     <button type="button" data-tab="jobs"><span class="nav-icon" aria-hidden="true">▤</span>Jobs<span class="badge" id="badge-jobs" hidden></span></button>
     <button type="button" data-tab="chat"><span class="nav-icon" aria-hidden="true">◌</span>Chat<span class="badge" id="badge-chat" hidden></span></button>
     <button type="button" data-tab="trades"><span class="nav-icon" aria-hidden="true">↗</span>Plans<span class="badge" id="badge-trades" hidden></span></button>
