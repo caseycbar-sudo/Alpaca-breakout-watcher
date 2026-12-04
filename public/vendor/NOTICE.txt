@@ -1,0 +1,5 @@
+TradingView Lightweight Charts v4.2.0
+Copyright (c) 2024 TradingView, Inc. https://www.tradingview.com/
+Licensed under the Apache License 2.0 (lightweight-charts.LICENSE.txt).
+The chart keeps the library's TradingView attribution logo, as its licence notice asks.
+Unmodified copy of dist/lightweight-charts.standalone.production.js from the npm package.
