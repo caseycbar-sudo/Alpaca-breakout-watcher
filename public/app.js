@@ -2378,6 +2378,25 @@
   // dashed gold line; crossings as markers. If the library is missing the card
   // says so instead of drawing nothing.
   let CHART = null, SERIES = null, LEVEL = null, CHART_EL = null, CHART_SYM = null;
+  // Today's 5-minute bars from GET /api/bars (job #34's contract), per symbol,
+  // refreshed at most every 5 minutes. Missing endpoint or a failure leaves the
+  // chart on the prices seen since the page opened, and the note says which.
+  const BARS = {};
+  async function loadBars(symbol) {
+    const have = BARS[symbol];
+    if (have && Date.now() - have.at < 300000) return;
+    BARS[symbol] = { at: Date.now(), rows: have?.rows || [], state: have?.state || "loading" };
+    try {
+      const d = await api(`/api/bars?symbol=${encodeURIComponent(symbol)}`);
+      const rows = (d && d.state === "ok" && Array.isArray(d.bars) ? d.bars : [])
+        .map((b) => ({ time: Math.floor(Date.parse(b.t) / 1000), value: Number(b.c) }))
+        .filter((r) => Number.isFinite(r.time) && Number.isFinite(r.value));
+      BARS[symbol] = { at: Date.now(), rows, state: rows.length ? "ok" : (d?.state || "empty"), feed: d?.feed };
+    } catch {
+      BARS[symbol] = { at: Date.now(), rows: [], state: "unavailable" };
+    }
+    updateChart();
+  }
   function mountChart() {
     const el = document.getElementById("term-chart");
     if (!el) return;
@@ -2390,7 +2409,8 @@
       layout: { background: { color: "transparent" }, textColor: "#9cc3dd", fontFamily: "inherit" },
       grid: { vertLines: { color: "rgba(60,120,170,.18)" }, horzLines: { color: "rgba(60,120,170,.18)" } },
       rightPriceScale: { borderColor: "#23628f" },
-      timeScale: { borderColor: "#23628f", timeVisible: true, secondsVisible: false },
+      timeScale: { borderColor: "#23628f", timeVisible: true, secondsVisible: false,
+        tickMarkFormatter: (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) },
       localization: { timeFormatter: (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) },
       crosshair: { mode: 0 },
     });
@@ -2405,7 +2425,11 @@
     const t = tiles.find((x) => x.symbol === TERM_PICK) || tiles[0];
     const note = document.getElementById("term-chart-note");
     if (!t) { SERIES.setData([]); return; }
-    const rows = (TERM_HIST[t.symbol] || []).map((r) => ({ time: Math.floor(r.t / 1000), value: r.p }));
+    if (!BARS[t.symbol]) loadBars(t.symbol);
+    const bars = BARS[t.symbol]?.rows || [];
+    const lastBar = bars.length ? bars[bars.length - 1].time : 0;
+    const ticks = (TERM_HIST[t.symbol] || []).map((r) => ({ time: Math.floor(r.t / 1000), value: r.p })).filter((r) => r.time > lastBar);
+    const rows = bars.concat(ticks);
     const dedup = rows.filter((r, i) => i === 0 || r.time > rows[i - 1].time);
     SERIES.setData(dedup);
     if (LEVEL) { SERIES.removePriceLine(LEVEL); LEVEL = null; }
@@ -2415,9 +2439,11 @@
       .filter((m) => dedup.some((r) => r.time === m.time)).sort((a, b) => a.time - b.time);
     SERIES.setMarkers(marks);
     if (CHART_SYM !== t.symbol) { CHART.timeScale().fitContent(); CHART_SYM = t.symbol; }
-    if (note) note.textContent = dedup.length < 2
-      ? "The line builds up from the prices seen since this page opened, every 15 seconds while the market is open. For watching only."
-      : "Prices seen since this page opened. For watching only: the lab shows this breakout setup losing money.";
+    if (note) note.textContent = bars.length
+      ? `Today's 5-minute bars from ${String(BARS[t.symbol].feed || "IEX").toUpperCase()}, then 15-second prices. For watching only: the lab shows this breakout setup losing money.`
+      : dedup.length < 2
+        ? "No bar history for today yet. The line builds up from prices seen since this page opened. For watching only."
+        : "No bar history for today yet; showing prices seen since this page opened. For watching only.";
   }
 
   refresh(true).then(pollTicks);
