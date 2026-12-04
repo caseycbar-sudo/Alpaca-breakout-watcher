@@ -511,24 +511,33 @@
     return new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
   }
 
+  // One scanner-health answer for the whole page (ChatGPT #835): the Now tile
+  // reads the same scanClock as the radar card, so they cannot disagree.
   function scanTile() {
     const r = S.radar;
     if (!r) return `<div class="now-tile now-scan" data-scan="missing"><h3>Scanner</h3>
-      <p class="now-big">No scan has reached the hub</p><p class="quiet">Nothing to report is not the same as nothing found.</p></div>`;
+      <p class="now-big">No scan has reached the hub</p><p class="quiet">Nothing received is not the same as nothing found.</p></div>`;
+    const clock = scanClock(S.server_time, r.generated_at, r.market?.is_open);
+    const fallback = /nightly/.test(String(r.arrived_via || ""));
     const recMs = Number(r.received_at);
-    const recWords = Number.isFinite(recMs) ? sinceWords(Math.max(0, Math.round((S.server_time - recMs) / 1000))) : "unknown";
+    const recWords = !fallback && Number.isFinite(recMs) && recMs > 0
+      ? sinceWords(Math.max(0, Math.round((S.server_time - recMs) / 1000))) : "unknown";
     const scanned = r.coverage?.symbols_scanned ?? r.coverage?.evaluated ?? null;
-    const state = r.stale ? "stalled" : r.candidate_count > 0 ? "matches" : "zero";
-    const big = state === "stalled" ? "Scanner is late"
+    const state = clock.state === "late" ? "late" : clock.state === "unknown" ? "unknown" : fallback ? "fallback"
+      : r.candidate_count > 0 ? "matches" : "zero";
+    const big = state === "late" ? "No recent scan received"
+      : state === "unknown" ? "Scan time unknown"
+      : state === "fallback" ? "Only the nightly copy: no watcher scan received"
       : state === "matches" ? `${count(r.candidate_count, "match", "matches")} found`
       : "Scan finished: 0 matches";
     return `<div class="now-tile now-scan" data-scan="${state}"><h3>Scanner</h3>
       <p class="now-big">${esc(big)}</p>
       <dl class="now-facts">
+        <div><dt>${fallback ? "Nightly copy made" : "Scan made"}</dt><dd>${esc(elapsedWords(clock).replace(/^Last scan /, ""))}</dd></div>
         <div><dt>Reached the hub</dt><dd>${esc(recWords)}</dd></div>
         <div><dt>Stocks checked</dt><dd>${scanned === null ? "not reported yet" : esc(String(scanned))}</dd></div>
-        <div><dt>Market at scan</dt><dd>${esc(r.market?.phase || (r.market?.is_open ? "open" : "closed"))}</dd></div>
-      </dl></div>`;
+      </dl>
+      ${state === "late" || state === "unknown" ? `<p class="quiet">The last result is shown below as dated context, not as now.</p>` : ""}</div>`;
   }
 
   function tickTile(t) {
@@ -674,7 +683,7 @@
             // that is what stopped means. The first line Casey reads should not say
             // calm while the instrument feeding this page is not running.
             ? `<section class="v2-alert"><div class="ic">!</div><div>
-                 <h3>The scanner has stopped</h3>
+                 <h3>No recent scan received</h3>
                  <p>Nothing has been scanned for ${esc(longSince(scanStopped))}. The hub is working; the watcher that feeds it is not, so the market numbers below are from then.</p></div></section>`
             : `<section class="v2-alert calm"><div class="ic">✓</div><div>
                <h3>Nothing needs you</h3>
@@ -767,20 +776,23 @@
   // scanned, and how long until it scans again. That is the hub's own time, not
   // market data, so it can tick without pretending a price is updating. Prices
   // and candidates still only change when a scan arrives.
-  const SCAN_EVERY_MS = 5 * 60 * 1000;
+  // The hub starts a scan every 10 minutes in the regular session (src/runner.ts).
+  const SCAN_EVERY_MS = 10 * 60 * 1000;
 
   /** Exported shape for checks: where we are in the scan cycle, from the clock alone. */
   // Three missed cycles. One late scan is weather; three is a stopped scanner.
   const LATE_AFTER_MS = 3 * SCAN_EVERY_MS;
 
-  // The scanner's own schedule: cron "*/5 8-22 * * 1-5" in the watcher, so weekdays
-  // 08:00 to 22:59 UTC. Outside that window no scan is due, and calling the scanner
-  // stopped then is a false alarm. The first version of this notice would have cried
-  // wolf every night and all weekend, which is how a warning gets ignored.
+  // The scanner's schedule: the hub starts it every 10 minutes from 9:30 to 16:00
+  // Eastern on weekdays (src/runner.ts). Outside that window no scan is due, and
+  // calling the scanner late then is a false alarm. Holidays are not known here,
+  // so on a holiday this can still say "no recent scan", which is true.
   function scanExpected(now) {
-    const d = new Date(now);
-    const day = d.getUTCDay(), hour = d.getUTCHours();
-    return day >= 1 && day <= 5 && hour >= 8 && hour <= 22;
+    const parts = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(now));
+    const get = (t) => parts.find((p) => p.type === t)?.value || "";
+    const day = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(get("weekday"));
+    const mins = Number(get("hour")) * 60 + Number(get("minute"));
+    return day >= 1 && day <= 5 && mins >= 570 && mins < 990; // to 16:30, so the last run can land
   }
 
   function scanClock(now, generatedAt, isOpen) {
@@ -808,7 +820,7 @@
     if (clock.state === "unknown") return "Scan time unavailable";
     if (clock.state === "closed") return "Next scan when the market reopens";
     if (clock.state === "due") return "Next scan due now";
-    if (clock.state === "late") return "No scan arriving. The scanner has stopped.";
+    if (clock.state === "late") return "No recent scan received.";
     if (clock.state === "idle") return "Outside scanning hours. The next run is due when the market reopens.";
     const m = Math.floor(clock.until / 60), s = clock.until % 60;
     return `Next scan in ${m}:${String(s).padStart(2, "0")}`;
@@ -875,11 +887,11 @@
       : closed ? "Market closed at last scan"
       : !recent ? "Scan needs a refresh"
       : v.market?.is_open === true ? "Market open at last scan" : "Session not reported";
-    // dead and !recent are the same 15-minute threshold, so they share one state
+    // dead and !recent are the same 30-minute threshold, so they share one state
     // name. What changed is the wording, not the number of states.
     const status = !v ? "missing" : dead || !recent ? "late" : closed ? "closed" : "reported";
     const n = knownCount ? v.candidate_count : null;
-    const title = dead ? "The scanner has stopped"
+    const title = dead ? "No recent scan received"
       : n === null ? "Radar awaiting data"
       : n === 0 ? "No names qualified"
       : `${n} ${n === 1 ? "name" : "names"} qualified`;

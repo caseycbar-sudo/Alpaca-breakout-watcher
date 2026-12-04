@@ -1046,7 +1046,7 @@ label { font-size:12px; color:#b0c4d5; }
 .now .now-tile { margin-top: 10px; padding: 14px 16px; border-radius: 14px; border: 1px solid var(--edge); background: #0b2233; }
 .now .now-tile h3 { font-size: 12.5px; color: var(--t2); margin: 0 0 4px; font-weight: 600; }
 .now-big { font-size: 20px; font-weight: 700; color: var(--t1); }
-.now-scan[data-scan="missing"], .now-scan[data-scan="stalled"] { border-color: #b08a3e; background: #2a2616; }
+.now-scan[data-scan="missing"], .now-scan[data-scan="late"], .now-scan[data-scan="unknown"], .now-scan[data-scan="fallback"] { border-color: #b08a3e; background: #2a2616; }
 .now-scan[data-scan="matches"] { border-color: #3ee6b0; }
 .now-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 10px 0 0; }
 .now-facts dt { font-size: 11.5px; color: var(--t3); }
