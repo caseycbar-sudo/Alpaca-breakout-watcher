@@ -18,7 +18,9 @@
   // and a dropped scheduled run there does not fail, it simply never happens.
   // Previews never get this: checks/preview-isolation.mjs fails the build if a
   // schedule appears inside the previews block.
-  "triggers": { "crons": ["*/5 13-21 * * 1-5"] },
+  // Cloudflare numbers days 1-7 from SUNDAY, so the old "1-5" meant Sunday to
+  // Thursday: the hub never started a scan or read EDGAR on a Friday. Names avoid it.
+  "triggers": { "crons": ["*/5 13-21 * * MON-FRI"] },
   "ai": { "binding": "AI" },
   "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": true },
   "d1_databases": [
