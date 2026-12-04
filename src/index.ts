@@ -13,6 +13,8 @@ import * as auth from "./auth";
 import * as db from "./db";
 import * as edgar from "./edgar";
 import * as runner from "./runner";
+import * as notebook from "./notebook";
+import * as ticks from "./ticks";
 import * as news from "./news";
 import * as radar from "./radar";
 import * as research from "./research";
@@ -300,6 +302,10 @@ async function apiRoute(request: Request, env: HubEnv, url: URL, ctx: ExecutionC
     }
   }
 
+  if (path === "/api/ticks" && method === "GET") {
+    return json(await ticks.forOwner(env, Date.now()));
+  }
+
   if (path === "/api/state" && method === "GET") {
     const [board, chat, open, answered, plans, rules, links, seen, lab, scan, headlines, filings] = await Promise.all([
       db.buildBoard(env),
@@ -328,6 +334,7 @@ async function apiRoute(request: Request, env: HubEnv, url: URL, ctx: ExecutionC
       seen,
       helpers: await assistant.status(env),
       radar: scan,
+      notebook: await notebook.read(env).catch(() => null),
       scan_runner: await db.getSetting(env, runner.RUNNER_SETTING).then((v) => (v ? JSON.parse(v) : null), () => null),
       news: headlines,
       filings,

@@ -336,6 +336,9 @@ export async function current(env: Env) {
       return { ...q, age_seconds: ms === null ? null : Math.max(0, Math.round((now - ms) / 1000)) };
     }),
     age_minutes: age,
+    // When the hub actually received this copy, so a finished scan with no matches
+    // can be told apart from a scan that never arrived.
+    received_at: pick.stored_at ?? null,
     stale: age === null || age > STALE_AFTER_MINUTES,
     live_feed_connected: !!posted && now - posted.stored_at < 2 * 60 * 60_000,
   };

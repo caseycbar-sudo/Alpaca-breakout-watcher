@@ -186,23 +186,23 @@ const { scanClock, countdownWords, elapsedWords } = new Function(
 
 const T0 = Date.parse('2026-11-23T16:00:00Z');
 
-test('the countdown runs down over the five minutes between scans', () => {
+test('the countdown runs down over the ten minutes between scans', () => {
   const fresh = scanClock(T0, '2026-11-23T16:00:00Z', true);
-  assert.equal(fresh.until, 300);
-  assert.equal(countdownWords(fresh), 'Next scan in 5:00');
+  assert.equal(fresh.until, 600);
+  assert.equal(countdownWords(fresh), 'Next scan in 10:00');
   const later = scanClock(T0 + 137000, '2026-11-23T16:00:00Z', true);
-  assert.equal(countdownWords(later), 'Next scan in 2:43');
+  assert.equal(countdownWords(later), 'Next scan in 7:43');
   assert.ok(later.fraction > fresh.fraction);
 });
 
 test('the ring fills from empty to full across the cycle and never past it', () => {
   assert.equal(scanClock(T0, '2026-11-23T16:00:00Z', true).fraction, 0);
-  assert.equal(scanClock(T0 + 150000, '2026-11-23T16:00:00Z', true).fraction, 0.5);
-  assert.equal(scanClock(T0 + 900000, '2026-11-23T16:00:00Z', true).fraction, 1);
+  assert.equal(scanClock(T0 + 300000, '2026-11-23T16:00:00Z', true).fraction, 0.5);
+  assert.equal(scanClock(T0 + 1500000, '2026-11-23T16:00:00Z', true).fraction, 1);
 });
 
 test('a late scan says it is due rather than counting into negative numbers', () => {
-  const overdue = scanClock(T0 + 420000, '2026-11-23T16:00:00Z', true);
+  const overdue = scanClock(T0 + 720000, '2026-11-23T16:00:00Z', true);
   assert.equal(overdue.state, 'due');
   assert.equal(overdue.until, 0);
   assert.equal(countdownWords(overdue), 'Next scan due now');
@@ -235,9 +235,13 @@ test('the live clock never claims the prices are live', () => {
 test('the account total sits above the workspace deck, not below it', () => {
   // activityDeck is gone: it duplicated the Chat and Team tabs in full and took
   // 1262px of a 3649px page. What remains is the order that matters.
+  // Since the Now redesign (#817-#823) the deck lives in the folded "more" block,
+  // which renders after the visible body. Either way the balance comes first.
   const body = appJsSource.slice(appJsSource.indexOf('<div class="v2 command-view">'));
-  const order = ['${hero}', '${workspaceDeck()}'].map((s) => body.indexOf(s));
-  assert.ok(order[0] > -1 && order[0] < order[1], 'Casey should not scroll past a headline to reach his balance');
+  const more = appJsSource.slice(appJsSource.indexOf('const more = `'), appJsSource.indexOf('<div class="v2 command-view">'));
+  const hero = body.indexOf('${hero}'), folded = body.indexOf('${more}');
+  assert.ok(hero > -1 && folded > hero, 'Casey should not scroll past a headline to reach his balance');
+  assert.ok(more.includes('${workspaceDeck()}'), 'the workspace deck is folded below, not above the balance');
 });
 
 test('the Overview does not grow back into a page of signposts', () => {
@@ -367,7 +371,7 @@ test('a scan that stopped days ago says so instead of reporting a stale count', 
   const now = Date.parse('2026-11-23T18:00:00Z');
   const html = render({ server_time: now, radar: {
     generated_at: '2026-11-22T06:24:00Z', candidate_count: 0, market: { is_open: false } } });
-  assert.match(html, /The scanner has stopped/);
+  assert.match(html, /No recent scan received/);
   assert.doesNotMatch(html, /Market closed at last scan/);
   assert.doesNotMatch(html, /No names qualified/);
   assert.match(html, /1 day/);
@@ -391,7 +395,7 @@ test('a recent scan reporting a closed market still says the market was closed',
   const html = render({ server_time: now, radar: {
     generated_at: '2026-11-22T12:00:00Z', candidate_count: 0, market: { is_open: false } } });
   assert.match(html, /Market closed at last scan/);
-  assert.doesNotMatch(html, /The scanner has stopped/);
+  assert.doesNotMatch(html, /No recent scan received/);
 });
 
 test('a stopped scanner takes away the all-clear', () => {
@@ -401,7 +405,7 @@ test('a stopped scanner takes away the all-clear', () => {
   const dead = render({ server_time: now, radar: {
     generated_at: '2026-11-22T06:24:00Z', candidate_count: 0, market: { is_open: false } } });
   assert.doesNotMatch(dead, /Nothing needs you/);
-  assert.match(dead, /The scanner has stopped/);
+  assert.match(dead, /No recent scan received/);
 
   // A healthy scan still gets the all-clear, so this cannot quietly suppress it.
   const live = render({ server_time: now, radar: {
@@ -426,13 +430,13 @@ test('a quiet scanner outside its own hours is not called stopped', () => {
   const saturday = Date.parse('2026-11-21T19:00:00Z');      // Saturday
   const weekend = render({ server_time: saturday, radar: {
     generated_at: '2026-11-20T22:55:00Z', candidate_count: 0, market: { is_open: false } } });
-  assert.doesNotMatch(weekend, /The scanner has stopped/);
+  assert.doesNotMatch(weekend, /No recent scan received/);
   assert.match(weekend, /Nothing needs you/);
 
   const overnight = Date.parse('2026-11-24T04:00:00Z');     // Tuesday, pre-window
   const night = render({ server_time: overnight, radar: {
     generated_at: '2026-11-23T22:55:00Z', candidate_count: 0, market: { is_open: false } } });
-  assert.doesNotMatch(night, /The scanner has stopped/);
+  assert.doesNotMatch(night, /No recent scan received/);
 });
 
 test('the same gap inside scanning hours is still called stopped', () => {
@@ -441,7 +445,7 @@ test('the same gap inside scanning hours is still called stopped', () => {
   const monday = Date.parse('2026-11-23T18:00:00Z');
   const html = render({ server_time: monday, radar: {
     generated_at: '2026-11-22T06:24:00Z', candidate_count: 0, market: { is_open: false } } });
-  assert.match(html, /The scanner has stopped/);
+  assert.match(html, /No recent scan received/);
   assert.doesNotMatch(html, /Nothing needs you/);
 });
 
@@ -552,4 +556,34 @@ test('something in the page actually calls the filings stamp', () => {
   assert.ok(calls.length >= 1, 'stampFilingsSeen is defined but never called');
   assert.match(src, /api\(\s*["']\/api\/filings\/opened["']/, 'it should post to the owner-only route');
   assert.match(src, /data-filing="/, 'it should only stamp filings the page actually rendered');
+});
+
+// ChatGPT #835: one scanner-health answer for the Now tile and the radar card.
+test('the Now scanner tile and the radar card agree, across the five states', () => {
+  const tileState = (html) => (html.match(/class="now-tile now-scan" data-scan="([a-z]+)"/) || [])[1];
+  const session = Date.parse('2026-12-03T15:20:00Z'); // 10:20 ET, Thursday
+  const base = { candidate_count: 0, market: { is_open: true }, arrived_via: 'posted by the watcher' };
+
+  const zero = render({ server_time: session, radar: { ...base, generated_at: '2026-12-03T15:12:00Z', received_at: Date.parse('2026-12-03T15:12:03Z') } });
+  assert.equal(tileState(zero), 'zero');
+  assert.match(zero, /Scan finished: 0 matches/);
+  assert.doesNotMatch(zero, /No recent scan received/);
+
+  const overdue = render({ server_time: session, radar: { ...base, generated_at: '2026-12-03T14:40:00Z', received_at: Date.parse('2026-12-03T14:40:03Z') } });
+  assert.equal(tileState(overdue), 'late');
+  assert.doesNotMatch(overdue, /Scan finished: 0 matches/);
+
+  const noReceipt = render({ server_time: session, radar: { ...base, generated_at: '2026-12-03T15:12:00Z', received_at: null } });
+  assert.match(noReceipt, /Reached the hub<\/dt><dd>unknown/);
+  assert.doesNotMatch(noReceipt, /1970|56 years/);
+
+  const nightly = render({ server_time: session, radar: { ...base, arrived_via: 'published with the nightly lab run', generated_at: '2026-12-03T15:15:00Z', received_at: Date.parse('2026-12-03T15:19:00Z') } });
+  assert.equal(tileState(nightly), 'fallback');
+  assert.match(nightly, /Nightly copy made/);
+  assert.match(nightly, /Reached the hub<\/dt><dd>unknown/);
+
+  const night = Date.parse('2026-12-04T05:00:00Z'); // midnight ET, after the close
+  const closed = render({ server_time: night, radar: { ...base, market: { is_open: false }, generated_at: '2026-12-03T20:55:00Z', received_at: Date.parse('2026-12-03T20:55:03Z') } });
+  assert.doesNotMatch(closed, /No recent scan received/);
+  assert.notEqual(tileState(closed), 'late');
 });

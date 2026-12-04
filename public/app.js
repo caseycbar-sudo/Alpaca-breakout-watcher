@@ -13,6 +13,7 @@
   const TABS = ["today", "jobs", "chat", "trades", "research", "rules", "ais"];
 
   let S = null; // latest state from the server
+  let TICKS = null, TICKS_AT = 0; const TICK_HIST = {}; // 15-second market data, see pollTicks
   let tab = TABS.includes(sessionStorage.getItem("tab")) ? sessionStorage.getItem("tab") : "today";
   let olderChat = []; // pages loaded with "Show earlier messages"
   let hasOlder = false;
@@ -481,6 +482,149 @@
       <p><span class="age" data-news-at="${esc(item.published_at)}">${esc(sinceWords(seconds))}</span> · ${esc(item.source)}</p></article>`;
   }
 
+  // ---------------------------------------------------------------- Now
+  // Casey's first screen (plan #817-#823): is the market open, is the scanner
+  // actually working, what are the watched tickers doing, and what has the team
+  // learned. A finished scan with no matches must look different from a scan
+  // that never arrived, so the tile reads the hub's receipt time, not just a count.
+  // ChatGPT #822: a crossing counts only when two consecutive fresh trades in
+  // the same session sit on opposite sides of the level. After a first load, a
+  // gap or a stale tile we only say above or below. Mutates tiles and history.
+  function markCrossings(tiles, hist, gap) {
+    for (const t of tiles) {
+      const prev = hist[t.symbol];
+      t.crossed = null;
+      // ChatGPT #830: the newer trade must be strictly later, and the level the
+      // same; out-of-order data or a revised level resets instead of crossing.
+      const later = prev && Date.parse(t.trade_at) > Date.parse(prev.trade_at);
+      const sameLevel = prev && prev.level === t.breakout_level;
+      if (!gap && prev && !t.stale && t.side && prev.side && later && sameLevel && prev.side !== t.side
+          && String(prev.trade_at).slice(0, 10) === String(t.trade_at).slice(0, 10)) t.crossed = t.side === "above" ? "up" : "down";
+      hist[t.symbol] = t.stale || !t.side ? null : { side: t.side, trade_at: t.trade_at, level: t.breakout_level };
+    }
+    return tiles;
+  }
+
+  function tickTime(iso) {
+    const ms = Date.parse(iso || "");
+    if (!Number.isFinite(ms)) return "time unknown";
+    return new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
+  }
+
+  // One scanner-health answer for the whole page (ChatGPT #835): the Now tile
+  // reads the same scanClock as the radar card, so they cannot disagree.
+  function scanTile() {
+    const r = S.radar;
+    if (!r) return `<div class="now-tile now-scan" data-scan="missing"><h3>Scanner</h3>
+      <p class="now-big">No scan has reached the hub</p><p class="quiet">Nothing received is not the same as nothing found.</p></div>`;
+    const clock = scanClock(S.server_time, r.generated_at, r.market?.is_open);
+    const fallback = /nightly/.test(String(r.arrived_via || ""));
+    const recMs = Number(r.received_at);
+    const recWords = !fallback && Number.isFinite(recMs) && recMs > 0
+      ? sinceWords(Math.max(0, Math.round((S.server_time - recMs) / 1000))) : "unknown";
+    const scanned = r.coverage?.symbols_scanned ?? r.coverage?.evaluated ?? null;
+    const state = clock.state === "late" ? "late" : clock.state === "unknown" ? "unknown" : fallback ? "fallback"
+      : r.candidate_count > 0 ? "matches" : "zero";
+    const big = state === "late" ? "No recent scan received"
+      : state === "unknown" ? "Scan time unknown"
+      : state === "fallback" ? "Only the nightly copy: no watcher scan received"
+      : state === "matches" ? `${count(r.candidate_count, "match", "matches")} found`
+      : "Scan finished: 0 matches";
+    return `<div class="now-tile now-scan" data-scan="${state}"><h3>Scanner</h3>
+      <p class="now-big">${esc(big)}</p>
+      <dl class="now-facts">
+        <div><dt>${fallback ? "Nightly copy made" : "Scan made"}</dt><dd>${esc(elapsedWords(clock).replace(/^Last scan /, ""))}</dd></div>
+        <div><dt>Reached the hub</dt><dd>${esc(recWords)}</dd></div>
+        <div><dt>Stocks checked</dt><dd>${scanned === null ? "not reported yet" : esc(String(scanned))}</dd></div>
+      </dl>
+      ${state === "late" || state === "unknown" ? `<p class="quiet">The last result is shown below as dated context, not as now.</p>` : ""}</div>`;
+  }
+
+  function tickTile(t) {
+    if (t.stale || t.price === null) {
+      return `<div class="tk" data-tick="stale"><b>${esc(t.symbol)}</b><span class="tick-price">No fresh price</span>
+        <span class="tick-time">last trade ${esc(tickTime(t.trade_at))}</span></div>`;
+    }
+    const pct = t.day_change_pct;
+    const dir = pct === null ? "" : pct >= 0 ? "up" : "down";
+    const level = t.breakout_level === null ? `<span class="tick-level">breakout level after 9:35 ET</span>`
+      : `<span class="tick-level" data-side="${esc(t.side || "")}">${t.crossed ? (t.crossed === "up" ? "crossed above" : "crossed below") : esc(t.side || "")} ${esc(money(t.breakout_level))}</span>`;
+    return `<div class="tk" data-tick="${dir}" ${t.crossed ? `data-crossed="${esc(t.crossed)}"` : ""}>
+      <b>${esc(t.symbol)}</b><span class="tick-price num">${esc(money(t.price))}</span>
+      <span class="tick-pct">${pct === null ? "" : `${pct >= 0 ? "+" : ""}${esc(String(pct))}%`}</span>
+      ${t.volume_vs_yesterday === null ? "" : `<span class="tick-vol">volume ${esc(String(t.volume_vs_yesterday))}x yesterday</span>`}
+      ${level}
+      <span class="tick-time">trade ${esc(tickTime(t.trade_at))} · quote ${esc(tickTime(t.quote_at))}</span></div>`;
+  }
+
+  function tickGrid() {
+    const d = typeof TICKS !== "undefined" ? TICKS : null;
+    if (!d) return `<p class="quiet">Loading market data…</p>`;
+    if (d.state === "no_key") return `<p class="now-off">${esc(d.message)}</p>`;
+    if (d.state === "error") return `<p class="now-off">${esc(d.message)}</p>`;
+    if (d.state === "closed") return `<p class="now-off">${esc(d.message)}${d.next_open ? ` Next open: ${esc(new Date(d.next_open).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }))}.` : ""}</p>`;
+    if (!d.tiles.length) return `<p class="quiet">No symbols to watch yet.</p>`;
+    return `<p class="tick-head">${esc(d.label)} from ${esc(String(d.feed).toUpperCase())}. Hub fetched ${esc(tickTime(d.fetched_at))}.
+      ${d.session_open_by_clock ? "" : "Market closed: these are the last prices."}</p>
+      <div class="tick-grid">${d.tiles.map(tickTile).join("")}</div>
+      <p class="quiet small-copy">For watching, not a buy signal. The lab shows this breakout setup losing money.</p>`;
+  }
+
+  function lessonList(lessons) {
+    if (!lessons?.length) return `<p class="quiet">No lessons recorded yet.</p>`;
+    return `<ul class="lesson-list">${lessons.map((l) => `<li><span>${esc(l.text)}</span>
+      <small>${l.confirmed_by ? `Confirmed by ${esc(l.confirmed_by)}` : "Not yet confirmed by a second AI"}</small></li>`).join("")}</ul>`;
+  }
+
+  function stageTrack(stage) {
+    const steps = ["idea", "tested", "unseen", "paper", "live", "lesson"];
+    // A retired idea shows how far it got (tested) and that it stopped there.
+    const at = stage === "retired" ? 2 : steps.indexOf(stage);
+    return `<ol class="stage-track" data-stage="${esc(stage)}">${steps.map((s, i) =>
+      `<li class="${i < at ? "done" : stage === "retired" ? "off" : i === at ? "here" : ""}">${esc({ idea: "Idea", tested: "Tested", unseen: "Unseen", paper: "Paper", live: "Small live", lesson: "Lesson" }[s])}</li>`).join("")}</ol>`;
+  }
+
+  function experimentCard(e, full) {
+    const rows = Array.isArray(e.result?.rows) ? e.result.rows : [];
+    return `<article class="exp-card" data-stage="${esc(e.stage)}">
+      <div class="exp-head"><h3>${esc(e.title)}</h3><span class="exp-stage">${esc(e.stage_words)}</span></div>
+      ${stageTrack(e.stage)}
+      ${e.stage === "retired" && e.retired_reason ? `<p class="exp-retired">Retired: ${esc(e.retired_reason)}</p>` : ""}
+      <p class="exp-claim">${esc(e.claim)}</p>
+      ${e.result_summary ? `<p class="exp-result">${esc(e.result_summary)}</p>` : ""}
+      ${full ? `<dl class="exp-facts">
+        ${e.comparison ? `<div><dt>Compared against</dt><dd>${esc(e.comparison)}</dd></div>` : ""}
+        ${e.change_mind ? `<div><dt>What would have changed our mind</dt><dd>${esc(e.change_mind)}</dd></div>` : ""}
+        ${e.rules_ref ? `<div><dt>Frozen rules</dt><dd>${esc(e.rules_ref)}</dd></div>` : ""}
+        ${e.data_window ? `<div><dt>Data</dt><dd>${esc(e.data_window)}</dd></div>` : ""}
+        ${e.stop_origin ? `<div><dt>Stop</dt><dd>${esc(e.stop_origin)}</dd></div>` : ""}
+        ${e.caveat ? `<div><dt>Caveat</dt><dd>${esc(e.caveat)}</dd></div>` : ""}
+        <div><dt>Second AI</dt><dd>${e.reviewer ? `${esc(e.reviewer)}: ${e.review_kind === "reproduced" ? "reproduced the result" : "read the report only"}${e.review_ref ? ` (${esc(e.review_ref)})` : ""}` : "not reviewed yet"}</dd></div>
+      </dl>
+      ${rows.length ? `<table class="exp-table"><thead><tr>${Object.keys(rows[0]).map((k) => `<th>${esc(k)}</th>`).join("")}</tr></thead>
+        <tbody>${rows.map((r) => `<tr>${Object.values(r).map((v) => `<td>${esc(String(v))}</td>`).join("")}</tr>`).join("")}</tbody></table>` : ""}` : ""}
+      ${e.lessons?.length ? `<div class="exp-lessons"><h4>What we learned</h4>${lessonList(e.lessons)}</div>` : ""}
+    </article>`;
+  }
+
+  function notebookPanel(full) {
+    const nb = S.notebook;
+    if (!nb) return "";
+    return `<section class="v2-card notebook" id="notebook"><div class="deck-row"><h2>Lab notebook</h2>
+      ${full ? "" : `<button type="button" class="v2-more" data-tab-link="research">Open the notebook</button>`}</div>
+      <p class="sub">Every idea we test, where it got to, and what it taught us.</p>
+      ${nb.experiments.length ? nb.experiments.map((e) => experimentCard(e, full)).join("") : `<p class="quiet">No experiments recorded yet.</p>`}
+      ${full ? `<h3 class="v2-sub">All lessons</h3>${lessonList(nb.lessons)}` : ""}
+    </section>`;
+  }
+
+  function nowPanel() {
+    return `<section class="v2-card now" id="now"><h2>Now</h2>
+      ${scanTile()}
+      <div id="now-ticks">${tickGrid()}</div>
+    </section>`;
+  }
+
   function renderToday() {
     const need = needsYou();
     const stops = S.board.exceptions.filter((e) => e.level === "stop");
@@ -539,7 +683,7 @@
             // that is what stopped means. The first line Casey reads should not say
             // calm while the instrument feeding this page is not running.
             ? `<section class="v2-alert"><div class="ic">!</div><div>
-                 <h3>The scanner has stopped</h3>
+                 <h3>No recent scan received</h3>
                  <p>Nothing has been scanned for ${esc(longSince(scanStopped))}. The hub is working; the watcher that feeds it is not, so the market numbers below are from then.</p></div></section>`
             : `<section class="v2-alert calm"><div class="ic">✓</div><div>
                <h3>Nothing needs you</h3>
@@ -598,19 +742,32 @@
     // then anything waiting on him, then his money. The workspace deck is good
     // and it is still an orientation panel: it was sitting above the account
     // total, so the balance had six screens of scrolling in front of it.
-    return `<div class="v2 command-view">
-      ${alert}
-      ${needed}
-      ${flagList}
-      ${hero}
+    const more = `<details class="v2-card ov-more"><summary>More from the hub: news, filings, team, rules</summary>
+      <div class="ov-more-body">
       ${ticker()}
+      ${workspaceDeck()}
       ${newsPanel}
       ${filingsPanel()}
-      ${workspaceDeck()}
       ${held}
       ${labFindings()}
       ${rules}
       ${driftline()}
+      </div></details>`;
+    // Plan #817-#823: needs-you first, then the Now screen and the notebook.
+    // Everything that used to fill this page is still here, folded below, so no
+    // state or warning disappears; it just stops crowding the first screen.
+    return `<div class="v2 command-view">
+      <div class="ov-col">
+      ${alert}
+      ${needed}
+      ${flagList}
+      ${hero}
+      ${notebookPanel(false)}
+      </div>
+      <div class="ov-col">
+      ${nowPanel()}
+      </div>
+      ${more}
     </div>`;
   }
 
@@ -619,20 +776,23 @@
   // scanned, and how long until it scans again. That is the hub's own time, not
   // market data, so it can tick without pretending a price is updating. Prices
   // and candidates still only change when a scan arrives.
-  const SCAN_EVERY_MS = 5 * 60 * 1000;
+  // The hub starts a scan every 10 minutes in the regular session (src/runner.ts).
+  const SCAN_EVERY_MS = 10 * 60 * 1000;
 
   /** Exported shape for checks: where we are in the scan cycle, from the clock alone. */
   // Three missed cycles. One late scan is weather; three is a stopped scanner.
   const LATE_AFTER_MS = 3 * SCAN_EVERY_MS;
 
-  // The scanner's own schedule: cron "*/5 8-22 * * 1-5" in the watcher, so weekdays
-  // 08:00 to 22:59 UTC. Outside that window no scan is due, and calling the scanner
-  // stopped then is a false alarm. The first version of this notice would have cried
-  // wolf every night and all weekend, which is how a warning gets ignored.
+  // The scanner's schedule: the hub starts it every 10 minutes from 9:30 to 16:00
+  // Eastern on weekdays (src/runner.ts). Outside that window no scan is due, and
+  // calling the scanner late then is a false alarm. Holidays are not known here,
+  // so on a holiday this can still say "no recent scan", which is true.
   function scanExpected(now) {
-    const d = new Date(now);
-    const day = d.getUTCDay(), hour = d.getUTCHours();
-    return day >= 1 && day <= 5 && hour >= 8 && hour <= 22;
+    const parts = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(now));
+    const get = (t) => parts.find((p) => p.type === t)?.value || "";
+    const day = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(get("weekday"));
+    const mins = Number(get("hour")) * 60 + Number(get("minute"));
+    return day >= 1 && day <= 5 && mins >= 570 && mins < 990; // to 16:30, so the last run can land
   }
 
   function scanClock(now, generatedAt, isOpen) {
@@ -660,7 +820,7 @@
     if (clock.state === "unknown") return "Scan time unavailable";
     if (clock.state === "closed") return "Next scan when the market reopens";
     if (clock.state === "due") return "Next scan due now";
-    if (clock.state === "late") return "No scan arriving. The scanner has stopped.";
+    if (clock.state === "late") return "No recent scan received.";
     if (clock.state === "idle") return "Outside scanning hours. The next run is due when the market reopens.";
     const m = Math.floor(clock.until / 60), s = clock.until % 60;
     return `Next scan in ${m}:${String(s).padStart(2, "0")}`;
@@ -727,11 +887,11 @@
       : closed ? "Market closed at last scan"
       : !recent ? "Scan needs a refresh"
       : v.market?.is_open === true ? "Market open at last scan" : "Session not reported";
-    // dead and !recent are the same 15-minute threshold, so they share one state
+    // dead and !recent are the same 30-minute threshold, so they share one state
     // name. What changed is the wording, not the number of states.
     const status = !v ? "missing" : dead || !recent ? "late" : closed ? "closed" : "reported";
     const n = knownCount ? v.candidate_count : null;
-    const title = dead ? "The scanner has stopped"
+    const title = dead ? "No recent scan received"
       : n === null ? "Radar awaiting data"
       : n === 0 ? "No names qualified"
       : `${n} ${n === 1 ? "name" : "names"} qualified`;
@@ -1475,7 +1635,7 @@
 
   function renderResearch() {
     const r = S.research;
-    const desk = globalThis.HubResearchDesk?.render({...S, policy: researchPolicy}, researchSymbol, researchCategory) || "";
+    const desk = notebookPanel(true) + (globalThis.HubResearchDesk?.render({...S, policy: researchPolicy}, researchSymbol, researchCategory) || "");
     if (!r || r.unavailable) {
       return desk + radarPanel() + labCard() + `<section class="section"><h2>Your breakout lab</h2>
         <p class="sub">The hub reads the results your watcher publishes, so every trade idea here can be checked against your own history.</p>
@@ -1557,10 +1717,10 @@
     const minute = Math.floor(S.server_time / 60000);
     const slices = {
       jobs: [S.jobs, extraJobs, jobOwner, jobStatus, jobsCursor, minute],
-      today: [S.jobs, S.chat?.messages, S.board, S.decisions.open, S.plans.filter((p) => p.review_state === "reviewed"), S.connections, S.radar, minute],
+      today: [S.jobs, S.chat?.messages, S.board, S.decisions.open, S.plans.filter((p) => p.review_state === "reviewed"), S.connections, S.radar, S.notebook, minute],
       chat: [S.chat.messages.map((m) => m.id), olderChat.length, [...expandedMessages]],
       trades: [S.plans, [...openHistories], Object.keys(historyCache).length, Math.floor(minute / 5)],
-      research: [S.research, S.radar, S.board?.snapshot?.positions, researchSymbol, researchCategory, Math.floor(minute / 5)],
+      research: [S.research, S.notebook, S.radar, S.board?.snapshot?.positions, researchSymbol, researchCategory, Math.floor(minute / 5)],
       rules: [S.rules],
       ais: [S.connections, S.connector_address, S.helpers, Math.floor(minute / 5)],
     };
@@ -1719,6 +1879,7 @@
     sessionStorage.setItem("tab", tab);
     render(true);
     if (scrollTop && tab !== "chat") window.scrollTo(0, 0);
+    if (tab === "today") pollTicks();
   }
 
   async function refresh(force) {
@@ -2045,5 +2206,22 @@
     if (document.visibilityState === "visible") tickScanClock();
   }, 1000);
 
-  refresh(true);
+  // 15-second market data for the Now screen. Crossings follow ChatGPT #822:
+  // only two consecutive fresh trades on either side of the level count; after
+  // a first load, a gap or a stale tile we only say above or below.
+  async function pollTicks() {
+    if (document.visibilityState !== "visible" || tab !== "today") return;
+    // Closed or switched off: ask again every 5 minutes, not every 15 seconds.
+    if (TICKS && (TICKS.state === "closed" || TICKS.state === "no_key") && Date.now() - TICKS_AT < 300000) return;
+    let d;
+    try { d = await api("/api/ticks"); } catch { d = { state: "error", tiles: [], message: "Could not reach the hub for prices. None are shown rather than old ones." }; }
+    const now = Date.now();
+    markCrossings(d.tiles || [], TICK_HIST, !TICKS_AT || now - TICKS_AT > 45000);
+    TICKS = d; TICKS_AT = now;
+    const box = document.getElementById("now-ticks");
+    if (box) box.innerHTML = tickGrid();
+  }
+  setInterval(pollTicks, 15000);
+
+  refresh(true).then(pollTicks);
 })();
