@@ -796,5 +796,20 @@
    "SPY/QQQ mood: mixed + Opening gap: flat (\u00b11%)"
   ],
   "run": "study list"
+ },
+ {
+  "generated_at": "2026-12-04T10:40:30.448951+00:00",
+  "tickers": 20,
+  "learning_trades": 1095,
+  "learning_avg_r": -0.3746,
+  "portfolio_trades": 1,
+  "portfolio_win_rate": 0.0,
+  "portfolio_avg_r": -1.0,
+  "model_test_auc": 0.608,
+  "promising": [],
+  "avoid": [
+   "SPY/QQQ mood: mixed + Opening gap: flat (\u00b11%)"
+  ],
+  "run": "study list"
  }
 ]

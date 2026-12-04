@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-03T21:00:49.686954+00:00",
+ "generated_at": "2026-12-04T10:40:57.485617+00:00",
  "sleeves": [
   {
    "sleeve": "A",
@@ -14,11 +14,11 @@
   {
    "sleeve": "B",
    "symbol": "BTC-USD",
-   "as_of": "2026-12-03",
-   "close": 52721.5,
+   "as_of": "2026-12-04",
+   "close": 51447.79,
    "length": 50,
-   "average": 71249.1726,
-   "distance_pct": -26.0,
+   "average": 70636.1236,
+   "distance_pct": -27.17,
    "signal": "CASH"
   }
  ]
