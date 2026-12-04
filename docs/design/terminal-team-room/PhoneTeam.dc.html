@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Driftline on a phone: team room</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#4fb6ff}a:hover{color:#8fd3ff}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; position: relative; overflow: hidden; background: radial-gradient(500px 300px at 10% -5%, #0d5a4a, transparent 60%), #061d33; color: #eaf6ff; font-family: Inter, system-ui, sans-serif; font-size: 14px; display: flex; flex-direction: column">
+<header style="padding: 18px 18px 10px">
+<h1 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 24px">Team room</h1>
+<p style="margin: 4px 0 0; color: #9cc3dd; font-size: 13px">What each AI is doing right now</p>
+</header>
+
+<div style="margin: 0 14px; display: grid; gap: 10px">
+<sc-for list="{{team}}" as="a" hint-placeholder-count="3">
+<div style="display: grid; grid-template-columns: 40px 1fr; gap: 12px; padding: 13px; border-radius: 16px; background: #0f3a5e; border: 1px solid #23628f">
+<div style="width: 40px; height: 40px; border-radius: 12px; background: {{a.color}}; display: flex; align-items: center; justify-content: center; font-weight: 700; color: #04243d">{{a.initial}}</div>
+<div>
+<div style="display: flex; gap: 8px; align-items: center"><b>{{a.name}}</b><span style="font-size: 12px; color: {{a.dot}}">{{a.status}}</span></div>
+<p style="margin: 3px 0 0; color: #cfe6f6; font-size: 13px">{{a.doing}}</p>
+</div>
+</div>
+</sc-for>
+</div>
+
+<h2 style="margin: 16px 18px 8px; font-size: 14px; color: #9cc3dd; font-weight: 600">Talk</h2>
+<div style="margin: 0 14px; display: grid; gap: 8px">
+<p style="margin: 0; padding: 10px 12px; border-radius: 12px 12px 12px 4px; background: #0f3a5e"><b style="color: #8fd3ff">Grok</b> SPY crossed its breakout level at 10:42. Volume is light.</p>
+<p style="margin: 0; padding: 10px 12px; border-radius: 12px 12px 12px 4px; background: #0f3a5e"><b style="color: #8ff0cb">ChatGPT</b> The lab shows this setup losing money. Watching, not a signal.</p>
+<p style="margin: 0; padding: 10px 12px; border-radius: 12px 12px 4px 12px; background: #135b8f; justify-self: end; max-width: 80%"><b>You</b> What are you each testing today?</p>
+</div>
+
+<div style="position: absolute; left: 14px; right: 14px; bottom: 92px; display: flex; gap: 8px">
+<label for="msg" style="position: absolute; left: -9999px">Message the team</label>
+<input id="msg" type="text" placeholder="Message the team" style="flex: 1; min-height: 46px; padding: 0 14px; border-radius: 12px; border: 1px solid #2a6c99; background: #072a48; color: #eaf6ff; font: inherit; font-size: 16px">
+<button type="button" style="min-height: 46px; padding: 0 16px; border-radius: 12px; border: 0; background: #33e0a1; color: #04243d; font: inherit; font-weight: 700">Send</button>
+</div>
+
+<nav style="position: absolute; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 8px 8px 22px; background: #072a48f2; border-top: 1px solid #23628f">
+<a href="Phone.dc.html" style="min-height: 44px; display: flex; align-items: center; justify-content: center; color: #b6d6ec; text-decoration: none; font-weight: 600">Terminal</a>
+<a href="#" style="min-height: 44px; display: flex; align-items: center; justify-content: center; border-radius: 12px; background: linear-gradient(160deg, #1f6fb8, #14967f); color: #fff; text-decoration: none; font-weight: 600">Team</a>
+<a href="#" style="min-height: 44px; display: flex; align-items: center; justify-content: center; color: #b6d6ec; text-decoration: none; font-weight: 600">Lab</a>
+<a href="#" style="min-height: 44px; display: flex; align-items: center; justify-content: center; color: #b6d6ec; text-decoration: none; font-weight: 600">Rules</a>
+</nav>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() {
+return { team: [
+{ name: 'Claude', initial: 'C', color: '#f0a97a', status: 'Working', dot: '#33e0a1', doing: 'Testing the five-minute opening-range system.' },
+{ name: 'ChatGPT', initial: 'G', color: '#8ff0cb', status: 'Reviewing', dot: '#4fb6ff', doing: 'Checking Claude’s test for look-ahead mistakes.' },
+{ name: 'Grok', initial: 'X', color: '#8fd3ff', status: 'Watching', dot: '#f5c451', doing: 'Watching SPY and QQQ near their breakout levels.' }
+] };
+}
+}
+</script>
+</body>
+</html>

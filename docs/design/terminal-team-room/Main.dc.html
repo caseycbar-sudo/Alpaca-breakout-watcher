@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Driftline terminal and team room</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#061d33}
+a{color:#4fb6ff}a:hover{color:#8fd3ff}
+.num{font-variant-numeric:tabular-nums}
+</style>
+</helmet>
+<div style="min-height: 940px; background: radial-gradient(1200px 600px at 80% -10%, #12558a 0%, transparent 60%), radial-gradient(900px 500px at -10% 60%, #0d5a4a 0%, transparent 60%), #061d33; color: #eaf6ff; font-family: Inter, system-ui, sans-serif; font-size: 14px; display: flex; flex-direction: column">
+
+<header style="display: flex; flex-wrap: wrap; align-items: center; gap: 24px; padding: 16px 28px; border-bottom: 1px solid #1c4f78; background: #072a48cc">
+<div style="display: flex; align-items: center; gap: 10px">
+<div style="width: 34px; height: 34px; border-radius: 10px; background: linear-gradient(135deg, #2f7dff, #33e0a1); box-shadow: 0 6px 18px #20c4d855"></div>
+<h1 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 20px; font-weight: 700">Driftline</h1>
+</div>
+<nav style="display: flex; gap: 6px; flex-wrap: wrap">
+<a href="#" style="padding: 9px 16px; border-radius: 10px; background: #135b8f; color: #fff; text-decoration: none; font-weight: 600">Terminal</a>
+<a href="#" style="padding: 9px 16px; border-radius: 10px; color: #b6d6ec; text-decoration: none; font-weight: 600">Team room</a>
+<a href="#" style="padding: 9px 16px; border-radius: 10px; color: #b6d6ec; text-decoration: none; font-weight: 600">Lab</a>
+<a href="#" style="padding: 9px 16px; border-radius: 10px; color: #b6d6ec; text-decoration: none; font-weight: 600">Rules</a>
+</nav>
+<div style="margin-left: auto; display: flex; gap: 18px; align-items: center; flex-wrap: wrap">
+<span style="display: flex; align-items: center; gap: 8px; color: #b6d6ec"><span style="width: 9px; height: 9px; border-radius: 50%; background: #33e0a1; box-shadow: 0 0 10px #33e0a1"></span>Market open, closes 1:00 PT</span>
+<span style="color: #b6d6ec">Scanner: last scan 2 min ago</span>
+<span style="padding: 8px 14px; border-radius: 10px; background: #0f3a5e; border: 1px solid #23628f"><span style="color: #9cc3dd">Account </span><b class="num">$207.79</b></span>
+</div>
+</header>
+
+<main style="display: flex; flex-wrap: wrap; gap: 18px; padding: 20px 28px 28px; flex: 1">
+
+<section aria-label="Watchlist" style="flex: 1 1 250px; max-width: 290px; display: flex; flex-direction: column; gap: 10px">
+<h2 style="margin: 0 0 4px; font-family: 'Space Grotesk', sans-serif; font-size: 16px; color: #9cc3dd; font-weight: 500">Watchlist</h2>
+<sc-for list="{{watch}}" as="w" hint-placeholder-count="5">
+<button type="button" style="display: grid; grid-template-columns: 1fr auto; grid-template-rows: auto auto; gap: 2px 10px; padding: 12px 14px; border-radius: 14px; border: 1px solid {{w.border}}; background: {{w.bg}}; color: #eaf6ff; font: inherit; text-align: left; cursor: pointer">
+<span style="font-weight: 700; font-size: 15px">{{w.sym}} <span style="font-weight: 500; font-size: 11px; color: #33e0a1">{{w.tag}}</span></span>
+<span class="num" style="font-weight: 700; text-align: right">{{w.price}}</span>
+<svg viewBox="0 0 120 24" width="120" height="24" aria-hidden="true"><polyline points="{{w.spark}}" fill="none" stroke="{{w.color}}" stroke-width="2"></polyline></svg>
+<span class="num" style="color: {{w.color}}; text-align: right; font-weight: 600">{{w.pct}}</span>
+</button>
+</sc-for>
+<p style="margin: 6px 0 0; font-size: 12px; color: #8fb6d2">Prices every 15 seconds from IEX. Sample numbers in this mockup.</p>
+</section>
+
+<section aria-label="Chart and scanner" style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 16px">
+<div style="padding: 20px 22px; border-radius: 18px; background: linear-gradient(170deg, #134c78, #0c3355); border: 1px solid #2a6c99; box-shadow: 0 18px 44px #020f2299">
+<div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 14px">
+<h2 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 28px">SPY</h2>
+<span class="num" style="font-size: 28px; font-weight: 700">$736.48</span>
+<span class="num" style="color: #33e0a1; font-weight: 700">+0.49% today</span>
+<span style="margin-left: auto; padding: 6px 12px; border-radius: 999px; background: #0f5a49; color: #8ff0cb; font-weight: 600; font-size: 13px">Above breakout level $734.10</span>
+</div>
+<svg viewBox="0 0 760 240" style="width: 100%; height: 240px; margin-top: 12px" role="img" aria-label="Sample intraday price line for SPY crossing above its breakout level">
+<defs><linearGradient id="fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#4fb6ff" stop-opacity=".35"></stop><stop offset="1" stop-color="#4fb6ff" stop-opacity="0"></stop></linearGradient></defs>
+<line x1="0" y1="118" x2="760" y2="118" stroke="#f5c451" stroke-dasharray="6 6" stroke-width="1.5"></line>
+<text x="8" y="110" fill="#f5c451" font-size="12" font-family="Inter">Breakout level (first 5 minutes' high)</text>
+<path d="M0 170 L40 160 L80 175 L120 150 L160 140 L200 152 L240 135 L280 128 L320 132 L360 121 L400 112 L440 104 L480 110 L520 96 L560 88 L600 92 L640 80 L680 72 L720 76 L760 64 L760 240 L0 240 Z" fill="url(#fill)"></path>
+<path d="M0 170 L40 160 L80 175 L120 150 L160 140 L200 152 L240 135 L280 128 L320 132 L360 121 L400 112 L440 104 L480 110 L520 96 L560 88 L600 92 L640 80 L680 72 L720 76 L760 64" fill="none" stroke="#4fb6ff" stroke-width="3"></path>
+<circle cx="400" cy="112" r="7" fill="#f5c451" stroke="#061d33" stroke-width="3"></circle>
+<text x="412" y="140" fill="#eaf6ff" font-size="12" font-family="Inter">Crossed 10:42</text>
+</svg>
+<div style="display: flex; justify-content: space-between; color: #8fb6d2; font-size: 12px"><span>6:30</span><span>8:00</span><span>9:30</span><span>11:00</span><span>12:30</span></div>
+</div>
+
+<div style="padding: 18px 20px; border-radius: 18px; background: #0c3152; border: 1px solid #23628f">
+<div style="display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap">
+<h2 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 18px">Scanner feed</h2>
+<span style="color: #8fb6d2; font-size: 13px">Every 10 minutes. 142 stocks checked last scan.</span>
+</div>
+<ul style="list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px">
+<sc-for list="{{feed}}" as="f" hint-placeholder-count="4">
+<li style="display: grid; grid-template-columns: 64px 1fr auto; gap: 12px; align-items: center; padding: 10px 12px; border-radius: 12px; background: #0f3a5e">
+<span class="num" style="color: #8fb6d2">{{f.time}}</span>
+<span>{{f.text}}</span>
+<span style="font-size: 12px; font-weight: 600; color: {{f.color}}">{{f.label}}</span>
+</li>
+</sc-for>
+</ul>
+</div>
+</section>
+
+<aside aria-label="AI team room" style="flex: 1 1 320px; max-width: 380px; display: flex; flex-direction: column; gap: 12px">
+<div style="padding: 16px 18px; border-radius: 16px; background: linear-gradient(135deg, #8a5a12, #6b3f0c); border: 1px solid #f5c451; box-shadow: 0 12px 30px #02122688">
+<h2 style="margin: 0 0 6px; font-size: 15px; font-family: 'Space Grotesk', sans-serif">Needs you</h2>
+<p style="margin: 0 0 12px; color: #ffe9b8">ChatGPT wrote a plan: QQQ, $40, stop 20% below. Grok reviewed it and agrees.</p>
+<div style="display: flex; gap: 8px; flex-wrap: wrap">
+<button type="button" style="min-height: 44px; padding: 0 16px; border-radius: 10px; border: 0; background: #f5c451; color: #2b1a00; font: inherit; font-weight: 700">Read the plan</button>
+<button type="button" style="min-height: 44px; padding: 0 16px; border-radius: 10px; border: 1px solid #f5c451; background: transparent; color: #ffe9b8; font: inherit; font-weight: 600">Not now</button>
+</div>
+</div>
+
+<h2 style="margin: 6px 0 0; font-family: 'Space Grotesk', sans-serif; font-size: 16px; color: #9cc3dd; font-weight: 500">Team room</h2>
+<sc-for list="{{team}}" as="a" hint-placeholder-count="3">
+<div style="display: grid; grid-template-columns: 42px 1fr; gap: 12px; padding: 14px; border-radius: 16px; background: #0f3a5e; border: 1px solid #23628f">
+<div style="width: 42px; height: 42px; border-radius: 12px; background: {{a.color}}; display: flex; align-items: center; justify-content: center; font-weight: 700; color: #04243d">{{a.initial}}</div>
+<div>
+<div style="display: flex; gap: 8px; align-items: center"><b>{{a.name}}</b><span style="font-size: 12px; color: {{a.dot}}">{{a.status}}</span></div>
+<p style="margin: 4px 0 0; color: #cfe6f6">{{a.doing}}</p>
+</div>
+</div>
+</sc-for>
+
+<div style="padding: 14px; border-radius: 16px; background: #0a2c4a; border: 1px solid #1c4f78; display: flex; flex-direction: column; gap: 10px">
+<h3 style="margin: 0; font-size: 14px; color: #9cc3dd; font-weight: 600">Talk</h3>
+<p style="margin: 0"><b style="color: #8ff0cb">Grok</b> SPY crossed its breakout level at 10:42. Volume is light, 0.8x yesterday.</p>
+<p style="margin: 0"><b style="color: #8fd3ff">ChatGPT</b> The lab shows this setup losing money. Watching, not a signal.</p>
+<label for="say" style="font-size: 12px; color: #8fb6d2">Message the team</label>
+<input id="say" type="text" placeholder="Ask the team anything" style="min-height: 44px; padding: 0 12px; border-radius: 10px; border: 1px solid #2a6c99; background: #072a48; color: #eaf6ff; font: inherit; font-size: 16px">
+</div>
+</aside>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":940}}'>
+class Component extends DCLogic {
+renderVals() {
+const up = '#33e0a1', down = '#ff9f5a';
+const w = (sym, price, pct, isUp, spark, tag, sel) => ({ sym, price, pct, color: isUp ? up : down, spark, tag: tag || '', bg: sel ? '#135b8f' : '#0f3a5e', border: sel ? '#4fb6ff' : '#23628f' });
+return {
+watch: [
+w('SPY', '$736.48', '+0.49%', true, '0,18 20,16 40,17 60,12 80,10 100,8 120,4', '', true),
+w('QQQ', '$662.59', '+0.67%', true, '0,20 20,18 40,14 60,15 80,10 100,9 120,6'),
+w('IWM', '$228.10', '-0.31%', false, '0,6 20,8 40,7 60,12 80,14 100,13 120,17'),
+w('DIA', '$448.22', '+0.12%', true, '0,14 20,12 40,15 60,11 80,12 100,10 120,9'),
+w('NVDA', '$152.45', '-1.20%', false, '0,4 20,7 40,9 60,8 80,13 100,15 120,19', 'HELD')
+],
+feed: [
+{ time: '10:50', text: 'Scan finished. 0 matches, 142 stocks checked.', label: 'Nothing passed', color: '#9cc3dd' },
+{ time: '10:42', text: 'SPY crossed above its breakout level.', label: 'Watch only', color: '#f5c451' },
+{ time: '10:40', text: 'Scan finished. 0 matches, 139 stocks checked.', label: 'Nothing passed', color: '#9cc3dd' },
+{ time: '10:31', text: 'New SEC filing: NVDA 8-K, results of operations.', label: 'Filing', color: '#8fd3ff' }
+],
+team: [
+{ name: 'Claude', initial: 'C', color: '#f0a97a', status: 'Working', dot: '#33e0a1', doing: 'Testing the five-minute opening-range system from the research paper.' },
+{ name: 'ChatGPT', initial: 'G', color: '#8ff0cb', status: 'Reviewing', dot: '#4fb6ff', doing: 'Checking Claude’s test for prices it could not have known yet.' },
+{ name: 'Grok', initial: 'X', color: '#8fd3ff', status: 'Watching', dot: '#f5c451', doing: 'Watching SPY and QQQ near their breakout levels.' }
+]
+};
+}
+}
+</script>
+</body>
+</html>
