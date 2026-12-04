@@ -346,3 +346,16 @@ describe("quote ages on a cached scan", () => {
     await db.setSetting(base, "radar_latest", priorPosted ?? "");
   });
 });
+
+it("preserves evaluated and first-exclusion counts on a received zero-match scan", async () => {
+  const coverage = { symbols_evaluated: 81, symbols_qualified: 0, symbols_rejected: 81,
+    rejection_reasons: [{ reason: "relative volume", count: 81 }] };
+  const payload = { ...SCAN, candidates: [], scan_coverage: coverage };
+  const received = await radar.receive(armed(), post(payload, "shared-secret"));
+  expect(received.coverage).toEqual({ symbols_scanned: 81, qualified: 0, rejected: 81,
+    rejection_reasons: coverage.rejection_reasons });
+  for (const invalid of [undefined, {}, { ...coverage, symbols_evaluated: 80 },
+    { ...coverage, rejection_reasons: [] }]) {
+    expect(radar.clean({ ...payload, scan_coverage: invalid }, "posted by the watcher").coverage).toBeNull();
+  }
+});
