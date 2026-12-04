@@ -194,6 +194,14 @@ export interface Radar {
   market: { phase: string | null; is_open: boolean | null; next_open: string | null; next_close: string | null };
   sources: { market_data: string | null; sec_edgar: string | null; halts: string | null; social: string | null };
   note: string | null;
+  coverage?: {
+    symbols_scanned: number;
+    qualified: number;
+    rejected: number;
+    rejection_reasons: { reason: string; count: number }[];
+    discovery_failures: string[];
+    market_filter: { passed: boolean | null; context: string | null } | null;
+  } | null;
   candidate_count: number;
   candidates: ReturnType<typeof candidate>[];
   quotes: ReturnType<typeof quote>[];
@@ -220,6 +228,45 @@ function gate(raw: unknown) {
   };
 }
 
+function scanCoverage(raw: unknown): Radar["coverage"] {
+  const data = obj(raw);
+  const count = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+  const { symbols_evaluated: evaluated, symbols_qualified: qualified, symbols_rejected: rejected } = data;
+  if (!count(evaluated) || !count(qualified) || !count(rejected) || evaluated !== qualified + rejected) return null;
+  if (!Array.isArray(data.rejection_reasons) || data.rejection_reasons.length > 64) return null;
+  const reasons = [];
+  for (const item of data.rejection_reasons) {
+    const { reason, count: total } = obj(item);
+    if (typeof reason !== "string" || !reason.trim() || reason.length > 80 || !count(total)) return null;
+    reasons.push({ reason, count: total });
+  }
+  if (reasons.reduce((sum, row) => sum + row.count, 0) !== rejected) return null;
+
+  if (!Array.isArray(data.discovery_failures) || data.discovery_failures.length > 16) return null;
+  const discoveryFailures = [];
+  for (const failure of data.discovery_failures) {
+    if (typeof failure !== "string" || !failure.trim() || failure.length > 80) return null;
+    discoveryFailures.push(failure);
+  }
+
+  const rawMarket = data.market_filter;
+  let marketFilter: { passed: boolean | null; context: string | null } | null = null;
+  if (rawMarket !== undefined && rawMarket !== null) {
+    const market = obj(rawMarket);
+    const passed = market.passed;
+    if (passed !== null && typeof passed !== "boolean") return null;
+    marketFilter = { passed: passed === null ? null : passed, context: str(market.context, 240) };
+  }
+  return {
+    symbols_scanned: evaluated,
+    qualified,
+    rejected,
+    rejection_reasons: reasons,
+    discovery_failures: discoveryFailures,
+    market_filter: marketFilter,
+  };
+}
+
 export function clean(raw: unknown, via: Radar["arrived_via"]): Radar {
   const d = obj(raw);
   const m = obj(d.market);
@@ -237,6 +284,7 @@ export function clean(raw: unknown, via: Radar["arrived_via"]): Radar {
       social: str(sys.stocktwits, 80),
     },
     note: str(sys.note, 400),
+    coverage: scanCoverage(d.scan_coverage),
     candidate_count: all.length,
     candidates: all.slice(0, MAX_CANDIDATES).map((c) => candidate(c, str(d.generated_at, 60), str(d.published_at, 60))).filter((c) => c.symbol),
     research_log: arr(d.research_log)
@@ -323,8 +371,7 @@ export async function current(env: Env) {
     return Number.isFinite(ms) ? ms : Number.NEGATIVE_INFINITY;
   };
   const pick = [posted, published].filter((s): s is Stored => !!s).sort((a, b) => stamp(b) - stamp(a))[0];
-  if (stamp(pick) === Number.NEGATIVE_INFINITY) return null;
-  if (!pick) return null;
+  if (!pick || stamp(pick) === Number.NEGATIVE_INFINITY) return null;
   const age = ageMinutes(pick.radar, now);
   return {
     ...pick.radar,
