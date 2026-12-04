@@ -194,7 +194,14 @@ export interface Radar {
   market: { phase: string | null; is_open: boolean | null; next_open: string | null; next_close: string | null };
   sources: { market_data: string | null; sec_edgar: string | null; halts: string | null; social: string | null };
   note: string | null;
-  coverage?: { symbols_scanned: number; qualified: number; rejected: number; rejection_reasons: { reason: string; count: number }[] } | null;
+  coverage?: {
+    symbols_scanned: number;
+    qualified: number;
+    rejected: number;
+    rejection_reasons: { reason: string; count: number }[];
+    discovery_failures: string[];
+    market_filter: { passed: boolean | null; context: string | null } | null;
+  } | null;
   candidate_count: number;
   candidates: ReturnType<typeof candidate>[];
   quotes: ReturnType<typeof quote>[];
@@ -234,7 +241,30 @@ function scanCoverage(raw: unknown): Radar["coverage"] {
     reasons.push({ reason, count: total });
   }
   if (reasons.reduce((sum, row) => sum + row.count, 0) !== rejected) return null;
-  return { symbols_scanned: evaluated, qualified, rejected, rejection_reasons: reasons };
+
+  if (!Array.isArray(data.discovery_failures) || data.discovery_failures.length > 16) return null;
+  const discoveryFailures = [];
+  for (const failure of data.discovery_failures) {
+    if (typeof failure !== "string" || !failure.trim() || failure.length > 80) return null;
+    discoveryFailures.push(failure);
+  }
+
+  const rawMarket = data.market_filter;
+  let marketFilter: { passed: boolean | null; context: string | null } | null = null;
+  if (rawMarket !== undefined && rawMarket !== null) {
+    const market = obj(rawMarket);
+    const passed = market.passed;
+    if (passed !== null && typeof passed !== "boolean") return null;
+    marketFilter = { passed: passed === null ? null : passed, context: str(market.context, 240) };
+  }
+  return {
+    symbols_scanned: evaluated,
+    qualified,
+    rejected,
+    rejection_reasons: reasons,
+    discovery_failures: discoveryFailures,
+    market_filter: marketFilter,
+  };
 }
 
 export function clean(raw: unknown, via: Radar["arrived_via"]): Radar {
