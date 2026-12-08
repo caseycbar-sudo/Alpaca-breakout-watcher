@@ -826,5 +826,22 @@
   ],
   "avoid": [],
   "run": "study list"
+ },
+ {
+  "generated_at": "2026-12-08T07:07:52.146990+00:00",
+  "tickers": 20,
+  "learning_trades": 1264,
+  "learning_avg_r": -0.3576,
+  "portfolio_trades": 1,
+  "portfolio_win_rate": 0.0,
+  "portfolio_avg_r": -1.0,
+  "model_test_auc": 0.567,
+  "promising": [
+   "5-min RSI: over 78 + Distance above VWAP: 2+ ATR",
+   "Setup: A \u2014 catalyst ORB second-bar hold + 5-min RSI: over 78",
+   "Setup: A \u2014 catalyst ORB second-bar hold + Time of day (ET): 9:30\u201310:30"
+  ],
+  "avoid": [],
+  "run": "study list"
  }
 ]
