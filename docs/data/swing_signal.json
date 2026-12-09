@@ -1,24 +1,24 @@
 {
- "generated_at": "2026-12-08T07:08:14.409853+00:00",
+ "generated_at": "2026-12-09T05:50:00.469862+00:00",
  "sleeves": [
   {
    "sleeve": "A",
    "symbol": "QQQ",
-   "as_of": "2026-12-07",
-   "close": 644.16,
+   "as_of": "2026-12-08",
+   "close": 649.73,
    "length": 200,
-   "average": 684.5213,
-   "distance_pct": -5.9,
+   "average": 684.7731,
+   "distance_pct": -5.12,
    "signal": "CASH"
   },
   {
    "sleeve": "B",
    "symbol": "BTC-USD",
-   "as_of": "2026-12-08",
-   "close": 47554.75,
+   "as_of": "2026-12-09",
+   "close": 47562.5,
    "length": 50,
-   "average": 67668.8568,
-   "distance_pct": -29.72,
+   "average": 66955.919,
+   "distance_pct": -28.96,
    "signal": "CASH"
   }
  ]
