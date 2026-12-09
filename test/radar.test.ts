@@ -346,3 +346,27 @@ describe("quote ages on a cached scan", () => {
     await db.setSetting(base, "radar_latest", priorPosted ?? "");
   });
 });
+
+it("preserves evaluated and first-exclusion counts on a received zero-match scan", async () => {
+  const coverage = { symbols_evaluated: 81, symbols_qualified: 0, symbols_rejected: 81,
+    rejection_reasons: [{ reason: "relative volume", count: 81 }],
+    discovery_failures: [], market_filter: { passed: true, context: "SPY and QQQ aligned" } };
+  const payload = { ...SCAN, candidates: [], scan_coverage: coverage };
+  const received = await radar.receive(armed(), post(payload, "shared-secret"));
+  expect(received.coverage).toEqual({ symbols_scanned: 81, qualified: 0, rejected: 81,
+    rejection_reasons: coverage.rejection_reasons, discovery_failures: [],
+    market_filter: coverage.market_filter });
+  for (const invalid of [undefined, {}, { ...coverage, symbols_evaluated: 80 },
+    { ...coverage, rejection_reasons: [] }, { ...coverage, discovery_failures: [1] },
+    { ...coverage, market_filter: { passed: "yes", context: "wrong type" } }]) {
+    expect(radar.clean({ ...payload, scan_coverage: invalid }, "posted by the watcher").coverage).toBeNull();
+  }
+
+  const blocked = radar.clean({ ...payload, scan_coverage: {
+    symbols_evaluated: 0, symbols_qualified: 0, symbols_rejected: 0,
+    rejection_reasons: [], discovery_failures: ["most-actives"],
+    market_filter: { passed: false, context: "SPY below VWAP" },
+  } }, "posted by the watcher").coverage;
+  expect(blocked).toMatchObject({ symbols_scanned: 0, discovery_failures: ["most-actives"],
+    market_filter: { passed: false, context: "SPY below VWAP" } });
+});
