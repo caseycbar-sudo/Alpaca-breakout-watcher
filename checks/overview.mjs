@@ -237,8 +237,8 @@ test('the account total sits above the workspace deck, not below it', () => {
   // 1262px of a 3649px page. What remains is the order that matters.
   // Since the Now redesign (#817-#823) the deck lives in the folded "more" block,
   // which renders after the visible body. Either way the balance comes first.
-  const body = appJsSource.slice(appJsSource.indexOf('<div class="v2 command-view">'));
-  const more = appJsSource.slice(appJsSource.indexOf('const more = `'), appJsSource.indexOf('<div class="v2 command-view">'));
+  const body = appJsSource.slice(appJsSource.indexOf('<div class="v2 command-view'));
+  const more = appJsSource.slice(appJsSource.indexOf('const more = `'), appJsSource.indexOf('<div class="v2 command-view'));
   const hero = body.indexOf('${hero}'), folded = body.indexOf('${more}');
   assert.ok(hero > -1 && folded > hero, 'Casey should not scroll past a headline to reach his balance');
   assert.ok(more.includes('${workspaceDeck()}'), 'the workspace deck is folded below, not above the balance');

@@ -98,7 +98,7 @@ function redirect(to: string, cookie?: string): Response {
   return new Response(null, { status: 303, headers });
 }
 
-const STATIC = new Set(["/app.css", "/app.js", "/research-desk.js", "/favicon.svg"]);
+const STATIC = new Set(["/app.css", "/app.js", "/research-desk.js", "/favicon.svg", "/vendor/lightweight-charts.js", "/vendor/lightweight-charts.LICENSE.txt"]);
 
 async function defaultFetch(request: Request, env: HubEnv, ctx: ExecutionContext): Promise<Response> {
   const url = new URL(request.url);

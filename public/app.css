@@ -1111,25 +1111,23 @@ body::before { content: ""; position: fixed; inset: 0 0 auto 0; height: 4px; bac
 
 
 
-/* computer: sidebar + wide content */
+/* computer: one top bar (brand, tabs) over the full-width terminal (design of 4 Dec) */
 @media (min-width: 1024px) {
-  .app { max-width: 1440px; display: grid; grid-template-columns: 236px minmax(0, 1fr);
-    grid-template-areas: "brand view" "nav view"; grid-template-rows: auto 1fr; column-gap: 34px;
-    padding: 0 32px 40px 0; }
-  .top { grid-area: brand; display: block; position: sticky; top: 0; padding: 30px 20px 18px; margin: 0;
-    border-bottom: 0; }
-  .top-note { display: block; max-width: none; margin-top: 14px; font-size: 11.5px; color: #8fb8d6; text-align: left; }
-  .view { grid-area: view; padding-top: 30px; min-width: 0; }
-  .tabs { grid-area: nav; position: sticky; top: 132px; align-self: start; display: flex; flex-direction: column;
-    gap: 4px; margin: 0 0 0 12px; padding: 10px; border: 1px solid #2a6c99; border-radius: 18px;
-    background: linear-gradient(180deg, #11406a, #0c2f52); box-shadow: 0 18px 40px #02122680; }
-  .tabs button { height: 46px; flex-direction: row; justify-content: flex-start; gap: 12px; padding: 0 14px;
-    font-size: 14.5px; font-weight: 600; border-radius: 12px; }
+  .app { max-width: 1560px; display: grid; grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas: "brand nav" "view view"; column-gap: 28px; padding: 0 28px 40px; }
+  .top { grid-area: brand; display: flex; align-items: center; gap: 14px; position: static; padding: 16px 0; margin: 0; border-bottom: 0; }
+  .top-note { display: block; margin: 0; font-size: 11.5px; color: #8fb8d6; }
+  .view { grid-area: view; padding-top: 8px; min-width: 0; }
+  .tabs { grid-area: nav; position: static; align-self: center; justify-self: end; display: flex; flex-direction: row; flex-wrap: wrap;
+    gap: 4px; margin: 0; padding: 6px; border: 1px solid #2a6c99; border-radius: 16px;
+    background: linear-gradient(180deg, #11406a, #0c2f52); box-shadow: 0 12px 30px #02122666; }
+  .tabs button { height: 42px; flex-direction: row; justify-content: center; gap: 8px; padding: 0 14px;
+    font-size: 14px; font-weight: 600; border-radius: 11px; }
   .tabs button:hover { background: #ffffff10; color: #fff; }
-  .nav-icon { width: 20px; text-align: center; font-size: 17px; }
-  .tabs .badge { position: static; margin-left: auto; }
-  .view:has(>.chat), .view:not(:has(.jobs-section)):not(:has(>.chat)) { max-width: 1180px; margin: 0; }
-  .composer { left: 302px; right: 32px; bottom: 18px; max-width: none; margin: 0; }
+  .nav-icon { width: 18px; text-align: center; font-size: 15px; }
+  .tabs .badge { position: static; margin-left: 2px; }
+  .view:has(>.chat), .view:not(:has(.jobs-section)):not(:has(>.chat)) { max-width: none; margin: 0; }
+  .composer { left: 28px; right: 28px; bottom: 18px; max-width: 1100px; margin: 0 auto; }
   .chat { padding-bottom: calc(var(--composer-h, 70px) + 44px); }
 
   .command-view { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); align-items: start; gap: 18px; }
@@ -1139,3 +1137,66 @@ body::before { content: ""; position: fixed; inset: 0 0 auto 0; height: 4px; bac
   .ov-col { display: contents; }
 }
 @media (min-width: 1024px) { .command-deck { padding: 24px; } }
+
+/* Terminal + team room (design chosen 4 Dec, docs/design/terminal-team-room) */
+.terminal { display: block; }
+.terminal > .v2-alert, .terminal > section { margin-bottom: 14px; }
+.terminal .v2-split { flex-direction: column; gap: 6px; }
+.terminal .v2-split div { display: flex; justify-content: space-between; align-items: baseline; padding: 8px 12px; }
+.terminal .v2-split b { margin-top: 0; font-size: 15px; }
+.terminal .v2-hero .amt { font-size: clamp(30px, 3vw, 40px); }
+.term-grid { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); align-items: start; }
+.term-col { display: grid; gap: 14px; min-width: 0; }
+.term-h { margin: 6px 2px 0; font-size: 14px; font-weight: 600; color: var(--t2); }
+.term-card { padding: 18px; border-radius: 18px; border: 1px solid #2a6c99;
+  background: linear-gradient(170deg, #134c78 0%, #0c3355 100%); box-shadow: 0 1px 0 #ffffff14 inset, 0 16px 40px #020f2280; }
+.term-card h2 { margin: 0; font-size: 17px; color: var(--t1); }
+.wl { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.wl-row { width: 100%; display: grid; grid-template-columns: 1fr auto; grid-template-rows: auto auto; gap: 2px 10px; align-items: center;
+  padding: 11px 13px; border-radius: 14px; border: 1px solid #23628f; background: #0f3a5e; color: var(--t1); font: inherit; text-align: left; cursor: pointer; min-height: 56px; }
+.wl-row[aria-pressed="true"] { background: #135b8f; border-color: #4fb6ff; }
+.wl-row:focus-visible { outline: 2px solid #8fd3ff; outline-offset: 2px; }
+.wl-sym { font-weight: 700; font-size: 15px; }
+.wl-sym small { font-size: 10.5px; font-weight: 700; color: #33e0a1; margin-left: 4px; }
+.wl-price { font-weight: 700; text-align: right; }
+.wl-spark { width: 100%; max-width: 120px; height: 22px; }
+.wl-spark polyline { fill: none; stroke: #4fb6ff; stroke-width: 2; }
+.wl-row[data-dir="up"] .wl-spark polyline { stroke: #33e0a1; }
+.wl-row[data-dir="down"] .wl-spark polyline { stroke: #ff9f5a; }
+.wl-pct { text-align: right; font-size: 13px; font-weight: 600; color: var(--t2); }
+.wl-row[data-dir="up"] .wl-pct { color: #33e0a1; }
+.wl-row[data-dir="down"] .wl-pct { color: #ff9f5a; }
+.wl-row[data-dir="stale"] { opacity: .7; border-style: dashed; }
+.chart-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; }
+.chart-sym { font-size: 26px; letter-spacing: -.01em; }
+.chart-price { font-size: 24px; font-weight: 700; color: var(--t1); }
+.chart-pct { font-weight: 700; color: var(--t2); }
+.chart-pct[data-dir="up"] { color: #33e0a1; }
+.chart-pct[data-dir="down"] { color: #ff9f5a; }
+.chart-level { margin-left: auto; padding: 5px 11px; border-radius: 999px; font-size: 12.5px; font-weight: 600; background: #0b2a44; color: var(--t2); }
+.chart-level[data-side="above"] { background: #0f5a49; color: #8ff0cb; }
+.term-chart { height: 300px; margin-top: 12px; color: var(--t2); }
+.feed { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 7px; }
+.feed li { display: grid; grid-template-columns: 70px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 9px 12px; border-radius: 12px; background: #0f3a5e; font-size: 13.5px; }
+.feed-time { color: var(--t3); }
+.feed-text { color: var(--t1); overflow-wrap: anywhere; }
+.feed-label { font-size: 11.5px; font-weight: 700; color: var(--t2); white-space: nowrap; }
+.feed li[data-kind="cross"] .feed-label, .feed li[data-kind="match"] .feed-label { color: #f5c451; }
+.feed li[data-kind="filing"] .feed-label { color: #8fd3ff; }
+.ai-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
+.ai-card { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 12px; padding: 12px; border-radius: 14px; background: #0f3a5e; border: 1px solid #23628f; }
+.ai-card p { margin: 3px 0 0; color: #cfe6f6; font-size: 13.5px; }
+.ai-badge { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; font-weight: 800; color: #04243d; background: #8fd3ff; }
+.ai-card[data-ai="claude"] .ai-badge { background: #f0a97a; }
+.ai-card[data-ai="chatgpt"] .ai-badge { background: #8ff0cb; }
+.ai-age { font-size: 12px; color: var(--t3); }
+.talk { list-style: none; margin: 8px 0 12px; padding: 0; display: grid; gap: 7px; }
+.talk li { padding: 9px 11px; border-radius: 12px 12px 12px 4px; background: #0a2c4a; font-size: 13.5px; color: #cfe6f6; }
+.talk b { color: #8fd3ff; margin-right: 4px; }
+@media (min-width: 760px) { .term-grid { grid-template-columns: minmax(240px, 300px) minmax(0, 1fr); } .term-col:last-child { grid-column: 1 / -1; } }
+@media (min-width: 1280px) { .term-grid { grid-template-columns: minmax(240px, 290px) minmax(0, 1fr) minmax(300px, 360px); } .term-col:last-child { grid-column: auto; } .term-chart { height: 340px; } }
+@media (max-width: 759px) { .term-grid > .term-col:first-child { order: 2; } .term-grid > .term-col:last-child { order: 3; } }
+@media (max-width: 520px) { .term-chart { height: 240px; } .chart-level { margin-left: 0; } .feed li { grid-template-columns: 52px minmax(0, 1fr); } .feed-label { grid-column: 2; } }
+/* Lightweight Charts injects these rules for its attribution logo in an inline
+   <style>, which the hub's CSP blocks; the same rules live here instead. */
+a#tv-attr-logo { --fill: #D1D4DC; --stroke: #131722; position: absolute; left: 10px; bottom: 10px; height: 19px; width: 35px; margin: 0; padding: 0; border: 0; z-index: 3; }
