@@ -879,5 +879,24 @@
    "Distance above VWAP: 0.5\u20131 ATR + Opening gap: flat (\u00b11%)"
   ],
   "run": "study list"
+ },
+ {
+  "generated_at": "2026-12-11T10:55:35.447791+00:00",
+  "tickers": 20,
+  "learning_trades": 1021,
+  "learning_avg_r": -0.3045,
+  "portfolio_trades": 2,
+  "portfolio_win_rate": 0.0,
+  "portfolio_avg_r": -1.0,
+  "model_test_auc": 0.545,
+  "promising": [
+   "Stop distance: 4%+"
+  ],
+  "avoid": [
+   "Stop distance: under 0.5%",
+   "Move vs. prior close: 0\u20132%",
+   "SPY/QQQ mood: mixed + Opening gap: flat (\u00b11%)"
+  ],
+  "run": "study list"
  }
 ]
