@@ -117,7 +117,8 @@
     if (form.id !== "holding-form") return;
     e.preventDefault();
     const shown = form.querySelector(".form-error");
-    const say = (text) => { shown.textContent = text; shown.hidden = false; toast(text, true); };
+    // Inline only: a toast here sat on top of the submit button on a phone.
+    const say = (text) => { shown.textContent = text; shown.hidden = false; shown.scrollIntoView({ block: "nearest" }); };
     const result = holdingPayload(Object.fromEntries(new FormData(form)), Date.now());
     if (result.error) return say(result.error);
     const button = form.querySelector('button[type="submit"]');
