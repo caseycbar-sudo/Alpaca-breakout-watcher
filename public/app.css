@@ -1153,3 +1153,6 @@ body::before { content: ""; position: fixed; inset: 0 0 auto 0; height: 4px; bac
 .calendar-event p{margin:.18rem 0 0;font-size:.75rem;color:var(--t3)}
 [data-calendar-state="stale"],[data-calendar-state="partial"]{border-color:rgba(200,100,72,.45)}
 @media(max-width:560px){.calendar-event{grid-template-columns:1fr;gap:.2rem}}
+
+/* Job #15: the holding evidence form names what is missing, in the form itself. */
+.form-error { margin:4px 0 0; padding:8px 10px; font-size:14px; line-height:1.45; color:var(--t1); background:#c8644818; border-left:3px solid #c86448; border-radius:0 8px 8px 0; }
