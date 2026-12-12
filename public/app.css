@@ -1139,3 +1139,17 @@ body::before { content: ""; position: fixed; inset: 0 0 auto 0; height: 4px; bac
   .ov-col { display: contents; }
 }
 @media (min-width: 1024px) { .command-deck { padding: 24px; } }
+
+
+/* Official five-trading-day calendar: scheduled facts, never direction. */
+.calendar-panel h2{margin:0 0 4px}
+.calendar-sources{display:flex;flex-wrap:wrap;gap:.45rem;margin:.75rem 0 1rem}
+.calendar-source{font-size:.72rem;font-weight:750;text-transform:uppercase;letter-spacing:.045em;padding:.28rem .5rem;border-radius:999px;background:#ffffff08}
+.calendar-source.ok{color:#176b55}.calendar-source.late,.calendar-source.unavailable{color:#9a4b30}
+.calendar-event{display:grid;grid-template-columns:minmax(8rem,10rem) 1fr;gap:.8rem;padding:.8rem 0;border-top:1px solid rgba(19,55,68,.12)}
+.calendar-event time{font-size:.78rem;font-weight:800;color:var(--t3)}
+.calendar-event div>a{display:block;color:inherit;font-weight:750;text-decoration-thickness:.08em;text-underline-offset:.14em}
+.calendar-event div>b{display:block;font-size:.68rem;text-transform:uppercase;letter-spacing:.06em;color:#52727c;margin-bottom:.15rem}
+.calendar-event p{margin:.18rem 0 0;font-size:.75rem;color:var(--t3)}
+[data-calendar-state="stale"],[data-calendar-state="partial"]{border-color:rgba(200,100,72,.45)}
+@media(max-width:560px){.calendar-event{grid-template-columns:1fr;gap:.2rem}}
