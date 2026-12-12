@@ -587,3 +587,29 @@ test('the Now scanner tile and the radar card agree, across the five states', ()
   assert.doesNotMatch(closed, /No recent scan received/);
   assert.notEqual(tileState(closed), 'late');
 });
+
+// Job #28: the calendar panel's own states, checked on the rendered Overview the
+// way the news strip's are. Unavailable must never read as an empty schedule.
+test('calendar distinguishes unavailable, stale, empty, partial and fresh without direction labels', () => {
+  const now = Date.parse('2026-12-14T15:00:00Z');
+  const missing = render({server_time:now});
+  assert.match(missing, /data-calendar-state="unavailable"/);
+  assert.match(missing, /unavailable, not an empty schedule/);
+  const ok = [{name:'BLS', status:'ok', checked_at:'2026-12-14T14:00:00Z'}];
+  assert.match(render({server_time:now, calendar:{stale:true, age_minutes:400, events:[], sources:ok}}), /data-calendar-state="stale"/);
+  assert.match(render({server_time:now, calendar:{stale:true, age_minutes:400, events:[], sources:ok}}), /400 minutes ago/);
+  assert.match(render({server_time:now, calendar:{stale:false, age_minutes:5, events:[], sources:ok}}), /data-calendar-state="empty"/);
+  const event = {kind:'Economic release', title:'Consumer Price Index', source:'BLS', url:'https://www.bls.gov/cpi/',
+    event_at:'2026-12-15T13:30:00Z', first_seen_at:'2026-12-14T14:00:00Z', period:'November 2026'};
+  const partial = render({server_time:now, calendar:{stale:false, age_minutes:5, events:[event],
+    sources:[...ok, {name:'Federal Reserve', status:'unavailable', checked_at:null}]}});
+  assert.match(partial, /data-calendar-state="partial"/);
+  assert.match(partial, /Federal Reserve: unavailable/);
+  const fresh = render({server_time:now, calendar:{stale:false, age_minutes:5, events:[event], sources:ok}});
+  assert.match(fresh, /data-calendar-state="fresh"/);
+  assert.match(fresh, /Consumer Price Index/);
+  assert.match(fresh, /href="https:\/\/www\.bls\.gov\/cpi\/"/);
+  assert.match(fresh, /first seen/);
+  assert.match(fresh, /no bullish, bearish or trade recommendation labels/);
+  assert.doesNotMatch(fresh, /\b(BUY|SELL|bullish signal|bearish signal)\b/);
+});
