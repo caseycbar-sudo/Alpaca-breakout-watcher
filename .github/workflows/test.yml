@@ -1,0 +1,25 @@
+name: Tests
+
+# So a reviewer can see the tests pass on GitHub instead of taking the author's
+# word for it (ChatGPT #827). Read-only: no secrets, no deploy.
+on:
+  pull_request:
+  push:
+    branches: [trading-hub]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run -s typecheck
+      - run: npm test

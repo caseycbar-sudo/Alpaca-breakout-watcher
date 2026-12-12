@@ -8,6 +8,21 @@ export interface Env {
   HUB_URL?: string;
   /** "preview" only in a pull request's Preview, from previews.vars. Production never sets it. */
   HUB_ENV?: string;
+  /**
+   * Contact string EDGAR requires of automated callers. Configuration, never
+   * hard-coded: whose address the SEC sees is Casey's to decide, and this
+   * repository is public. Unset means the watcher does not call EDGAR at all.
+   */
+  SEC_CONTACT?: string;
+  /**
+   * Casey's fine-grained GitHub token, Actions read/write on driftline-watcher
+   * only. Lets the hub's reliable Cloudflare timer start scans that GitHub's own
+   * schedule keeps dropping. A secret: never logged, never returned.
+   */
+  GITHUB_RUN_TOKEN?: string;
+  /** Casey's Alpaca market-data key pair, for the 15-second tickers. Secrets. */
+  ALPACA_KEY_ID?: string;
+  ALPACA_SECRET_KEY?: string;
 }
 
 export const SCOPES = ["hub:read", "hub:chat", "hub:log", "hub:snapshot"] as const;

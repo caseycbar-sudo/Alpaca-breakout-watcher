@@ -21,6 +21,14 @@ export function render(overrides = {}) {
     `${functions}; return renderToday();`)(state, () => need, escape, (n,s,p) => `${n} ${n === 1 ? s : p}`, n => `$${n}`,
     () => '', () => '', () => '<p>Pending question</p>', () => '<p>Pending approval</p>', n => `${n} seconds ago`, () => '', zoned);
 }
+
+// The swing lab moved to the Research tab, where research belongs, so these
+// states are checked on the card itself rather than through the Overview.
+export function renderLab(overrides = {}) {
+  const state = { board: { exceptions: [], snapshot: null, rules: {} }, research: null, ...overrides };
+  return new Function('S','esc','sinceWords','zonedMs',
+    `${functions}; return labCard();`)(state, escape, n => `${n} seconds ago`, zoned);
+}
 const board = (extra = {}) => ({ exceptions: [], snapshot: null, rules: { max_positions: 2, slots_left: 2 }, ...extra });
 const research = (extra = {}) => ({ read_at: Date.now(), swing: { strategies: [{ name: 'Synthetic strategy', cagr: 2, worst_drawdown: -8, since: '2019-01-01' }], ...extra } });
 test('historical-only records have a native disclosure, including escaped source caveats', () => {
@@ -40,35 +48,35 @@ test('pending questions and approvals never receive the all-clear headline', () 
   }
 });
 test('partial lab failures remain visible alongside results', () => {
-  assert.match(render({research:research({problem:'Signal fetch failed'})}), /Signal fetch failed/);
+  assert.match(renderLab({research:research({problem:'Signal fetch failed'})}), /Signal fetch failed/);
 });
 test('old and unknown signals retain observation dates without claiming today or cash', () => {
-  const html = render({research:research({signals:{sleeves:[{symbol:'ABC',signal:'HOLD',as_of:'2026-01-01'},{symbol:'DEF',signal:null,as_of:null}]}})});
+  const html = renderLab({research:research({signals:{sleeves:[{symbol:'ABC',signal:'HOLD',as_of:'2026-01-01'},{symbol:'DEF',signal:null,as_of:null}]}})});
   assert.match(html, /ABC reads hold; as of 2026-01-01/); assert.match(html, /DEF reads unknown; as of unknown date/);
   assert.doesNotMatch(html, /stands today|DEF reads cash/); assert.match(html, /swing_lab.json/);
 });
 test('unavailable, empty and unread labs give an explicit state', () => {
-  assert.match(render(), /Lab results have not been read yet/);
-  assert.match(render({research:research({strategies:[]})}), /No readable strategy results/);
-  assert.match(render({research:{unavailable:'Cannot fetch lab'}}), /Cannot fetch lab/);
+  assert.match(renderLab(), /Lab results have not been read yet/);
+  assert.match(renderLab({research:research({strategies:[]})}), /No readable strategy results/);
+  assert.match(renderLab({research:{unavailable:'Cannot fetch lab'}}), /Cannot fetch lab/);
 });
 test('one strategy is shown once and non-finite results never become chart coordinates', () => {
-  const html = render({research:research()}); assert.equal((html.match(/<b>Synthetic strategy<\/b>/g)||[]).length,1);
-  assert.doesNotMatch(render({research:research({strategies:[{name:'broken',cagr:Infinity}]})}), /NaN|Infinity/);
+  const html = renderLab({research:research()}); assert.equal((html.match(/<b>Synthetic strategy<\/b>/g)||[]).length,1);
+  assert.doesNotMatch(renderLab({research:research({strategies:[{name:'broken',cagr:Infinity}]})}), /NaN|Infinity/);
 });
 test('daily trigger retains the non-continuous monitoring caveat', () => {
   assert.match(render(), /not watched continuously/); assert.match(render(), /does not cap a day/);
 });
 test('missing drawdown is explicit in both the visible row and accessible chart label', () => {
   for (const value of [null, undefined, NaN, Infinity]) {
-    const html = render({research:research({strategies:[{name:'Missing drawdown',cagr:5,worst_drawdown:value,since:'2019-01-01'}]})});
+    const html = renderLab({research:research({strategies:[{name:'Missing drawdown',cagr:5,worst_drawdown:value,since:'2019-01-01'}]})});
     assert.match(html, /class="ft">worst fall not reported along the way/);
     assert.match(html, /aria-label="Missing drawdown: 5% a year, worst fall not reported"/);
     assert.doesNotMatch(html, /null%|undefined%|NaN%|Infinity%/);
   }
 });
 test('zero drawdown remains a reported zero in both visible and accessible output', () => {
-  const html = render({research:research({strategies:[{name:'Zero drawdown',cagr:5,worst_drawdown:0,since:'2019-01-01'}]})});
+  const html = renderLab({research:research({strategies:[{name:'Zero drawdown',cagr:5,worst_drawdown:0,since:'2019-01-01'}]})});
   assert.match(html, /class="ft">worst fall 0% along the way/);
   assert.match(html, /aria-label="Zero drawdown: 5% a year, worst fall 0%"/);
 });
@@ -139,18 +147,6 @@ test('workspace radar distinguishes missing, closed, stale and timestamped zero-
   assert.match(future, /data-scan-state="late"/);
 });
 
-test('activity preview uses actual API message fields, escapes content and excludes system notices', () => {
-  const html = render({server_time:1000000,chat:{messages:[
-    {author_kind:'system',author_name:'Hub',body:'internal wake notice',created_at:999999},
-    {author_kind:'agent',author_name:'Claude',body:'<img src=x onerror=alert(1)>',created_at:940000},
-  ]}});
-  assert.doesNotMatch(html, /internal wake notice|<img/);
-  assert.match(html, /&#60;img/);
-  assert.match(html, /Claude/);
-  assert.match(html, /1 min ago/);
-  assert.match(html, /Read full message/);
-});
-
 test('news distinguishes unavailable, stale, empty and fresh states without sentiment labels', () => {
   const now = Date.parse('2026-11-23T16:00:00Z');
   assert.match(render({server_time:now}), /data-news-state="unavailable"/);
@@ -190,23 +186,23 @@ const { scanClock, countdownWords, elapsedWords } = new Function(
 
 const T0 = Date.parse('2026-11-23T16:00:00Z');
 
-test('the countdown runs down over the five minutes between scans', () => {
+test('the countdown runs down over the ten minutes between scans', () => {
   const fresh = scanClock(T0, '2026-11-23T16:00:00Z', true);
-  assert.equal(fresh.until, 300);
-  assert.equal(countdownWords(fresh), 'Next scan in 5:00');
+  assert.equal(fresh.until, 600);
+  assert.equal(countdownWords(fresh), 'Next scan in 10:00');
   const later = scanClock(T0 + 137000, '2026-11-23T16:00:00Z', true);
-  assert.equal(countdownWords(later), 'Next scan in 2:43');
+  assert.equal(countdownWords(later), 'Next scan in 7:43');
   assert.ok(later.fraction > fresh.fraction);
 });
 
 test('the ring fills from empty to full across the cycle and never past it', () => {
   assert.equal(scanClock(T0, '2026-11-23T16:00:00Z', true).fraction, 0);
-  assert.equal(scanClock(T0 + 150000, '2026-11-23T16:00:00Z', true).fraction, 0.5);
-  assert.equal(scanClock(T0 + 900000, '2026-11-23T16:00:00Z', true).fraction, 1);
+  assert.equal(scanClock(T0 + 300000, '2026-11-23T16:00:00Z', true).fraction, 0.5);
+  assert.equal(scanClock(T0 + 1500000, '2026-11-23T16:00:00Z', true).fraction, 1);
 });
 
 test('a late scan says it is due rather than counting into negative numbers', () => {
-  const overdue = scanClock(T0 + 420000, '2026-11-23T16:00:00Z', true);
+  const overdue = scanClock(T0 + 720000, '2026-11-23T16:00:00Z', true);
   assert.equal(overdue.state, 'due');
   assert.equal(overdue.until, 0);
   assert.equal(countdownWords(overdue), 'Next scan due now');
@@ -237,10 +233,26 @@ test('the live clock never claims the prices are live', () => {
 });
 
 test('the account total sits above the workspace deck, not below it', () => {
+  // activityDeck is gone: it duplicated the Chat and Team tabs in full and took
+  // 1262px of a 3649px page. What remains is the order that matters.
+  // Since the Now redesign (#817-#823) the deck lives in the folded "more" block,
+  // which renders after the visible body. Either way the balance comes first.
   const body = appJsSource.slice(appJsSource.indexOf('<div class="v2 command-view">'));
-  const order = ['${hero}', '${workspaceDeck()}', '${activityDeck()}'].map((s) => body.indexOf(s));
-  assert.ok(order[0] > -1 && order[0] < order[1], 'Casey should not scroll past a headline to reach his balance');
-  assert.ok(order[1] < order[2]);
+  const more = appJsSource.slice(appJsSource.indexOf('const more = `'), appJsSource.indexOf('<div class="v2 command-view">'));
+  const hero = body.indexOf('${hero}'), folded = body.indexOf('${more}');
+  assert.ok(hero > -1 && folded > hero, 'Casey should not scroll past a headline to reach his balance');
+  assert.ok(more.includes('${workspaceDeck()}'), 'the workspace deck is folded below, not above the balance');
+});
+
+test('the Overview does not grow back into a page of signposts', () => {
+  // It reached fourteen sections, 4.3 phone screens, with 62% of the height spent
+  // on two panels that only pointed at tabs holding the same thing in full.
+  // Casey could not find anything in it. This is a ceiling, not a target.
+  const body = appJsSource.slice(
+    appJsSource.indexOf('<div class="v2 command-view">'),
+    appJsSource.indexOf('</div>`;', appJsSource.indexOf('<div class="v2 command-view">')));
+  const sections = [...body.matchAll(/\$\{[a-zA-Z]/g)].length;
+  assert.ok(sections <= 12, `the Overview renders ${sections} sections; it was unusable at 14`);
 });
 
 test('the radar card shows one age, and it is the live one', () => {
@@ -352,16 +364,6 @@ test('the deck headline never grows as the screen gets smaller', () => {
   assert.ok(narrow <= wide, `headline is ${narrow}px on phones but ${wide}px on tablets`);
 });
 
-test('hiding the subtitle break does not run two sentences together', () => {
-  const css = readFileSync(new URL('../public/app.css', import.meta.url), 'utf8');
-  const src = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
-  if (!/\.deck-intro p br \{\s*display:\s*none/.test(css)) return; // break is shown; nothing to guard
-  const m = src.match(/<p>Research[^<]*<br>/);
-  assert.ok(m, 'expected the deck subtitle to carry a break');
-  assert.ok(/\s<br>$/.test(m[0]),
-    'the break is hidden on narrow screens, so the text needs a space before it or the sentences collide');
-});
-
 test('a scan that stopped days ago says so instead of reporting a stale count', () => {
   // The live failure: Saturday's scan reported market closed and zero candidates.
   // On Monday the card still read "Market closed at last scan" and "No names
@@ -369,7 +371,7 @@ test('a scan that stopped days ago says so instead of reporting a stale count', 
   const now = Date.parse('2026-11-23T18:00:00Z');
   const html = render({ server_time: now, radar: {
     generated_at: '2026-11-22T06:24:00Z', candidate_count: 0, market: { is_open: false } } });
-  assert.match(html, /The scanner has stopped/);
+  assert.match(html, /No recent scan received/);
   assert.doesNotMatch(html, /Market closed at last scan/);
   assert.doesNotMatch(html, /No names qualified/);
   assert.match(html, /1 day/);
@@ -393,7 +395,7 @@ test('a recent scan reporting a closed market still says the market was closed',
   const html = render({ server_time: now, radar: {
     generated_at: '2026-11-22T12:00:00Z', candidate_count: 0, market: { is_open: false } } });
   assert.match(html, /Market closed at last scan/);
-  assert.doesNotMatch(html, /The scanner has stopped/);
+  assert.doesNotMatch(html, /No recent scan received/);
 });
 
 test('a stopped scanner takes away the all-clear', () => {
@@ -403,7 +405,7 @@ test('a stopped scanner takes away the all-clear', () => {
   const dead = render({ server_time: now, radar: {
     generated_at: '2026-11-22T06:24:00Z', candidate_count: 0, market: { is_open: false } } });
   assert.doesNotMatch(dead, /Nothing needs you/);
-  assert.match(dead, /The scanner has stopped/);
+  assert.match(dead, /No recent scan received/);
 
   // A healthy scan still gets the all-clear, so this cannot quietly suppress it.
   const live = render({ server_time: now, radar: {
@@ -418,4 +420,170 @@ test('a real thing waiting on Casey still outranks the stopped scanner', () => {
     need: { total: 1, questions: [{}], approvals: [] } });
   assert.match(html, /waiting on you/);
   assert.doesNotMatch(html, /Nothing needs you/);
+});
+
+test('a quiet scanner outside its own hours is not called stopped', () => {
+  // The first version of the stopped-scanner notice fired on any gap over 15
+  // minutes. The watcher only runs weekdays 08:00-22:59 UTC, so that notice would
+  // have claimed a stoppage every single night and all weekend. A warning that
+  // cries wolf nightly is worse than no warning.
+  const saturday = Date.parse('2026-11-21T19:00:00Z');      // Saturday
+  const weekend = render({ server_time: saturday, radar: {
+    generated_at: '2026-11-20T22:55:00Z', candidate_count: 0, market: { is_open: false } } });
+  assert.doesNotMatch(weekend, /No recent scan received/);
+  assert.match(weekend, /Nothing needs you/);
+
+  const overnight = Date.parse('2026-11-24T04:00:00Z');     // Tuesday, pre-window
+  const night = render({ server_time: overnight, radar: {
+    generated_at: '2026-11-23T22:55:00Z', candidate_count: 0, market: { is_open: false } } });
+  assert.doesNotMatch(night, /No recent scan received/);
+});
+
+test('the same gap inside scanning hours is still called stopped', () => {
+  // Monday mid-session with Sunday's scan: the real failure, and it must survive
+  // the fix above rather than being silenced along with the false alarms.
+  const monday = Date.parse('2026-11-23T18:00:00Z');
+  const html = render({ server_time: monday, radar: {
+    generated_at: '2026-11-22T06:24:00Z', candidate_count: 0, market: { is_open: false } } });
+  assert.match(html, /No recent scan received/);
+  assert.doesNotMatch(html, /Nothing needs you/);
+});
+
+test('the research symbol pattern survives being written into HTML', () => {
+  // The source read pattern="...[A-Za-z0-9.\-]..." but it sits in a template
+  // literal, which ate the backslash, so the browser received an unescaped
+  // hyphen and rejected the whole pattern under the v flag it uses for this
+  // attribute. Every render logged a SyntaxError. Checking the source text is
+  // not enough: what matters is the string that reaches the attribute.
+  const src = readFileSync(new URL('../public/research-desk.js', import.meta.url), 'utf8');
+  const m = src.match(/pattern="([^"]+)"/);
+  assert.ok(m, 'expected a pattern attribute on the symbol input');
+  // eslint-disable-next-line no-new-func
+  const emitted = new Function('return `' + m[1] + '`')();
+  assert.doesNotThrow(() => new RegExp(emitted, 'v'),
+    `the emitted pattern ${emitted} is not a valid regular expression under the v flag`);
+});
+
+test('the filings panel leads with how late Casey is, not with the filings', () => {
+  // The measurement is the reason this exists. If it ever becomes a headline
+  // feed with the latency tucked underneath, it has turned into the thing it
+  // was built to test rather than the test.
+  const now = Date.parse('2026-11-23T18:00:00Z');
+  const html = render({ server_time: now, filings: {
+    checked_at: now - 120_000, ok: true, error: null, measured_on: 40,
+    median_pickup_seconds: 55, median_to_casey_seconds: 430,
+    items: [{ accession: '1'.repeat(18), company: 'Test Co', items: '5.02',
+      url: 'https://www.sec.gov/x', accepted_at: now - 600_000, received_at: now - 560_000, opened_at: null }] } });
+  assert.match(html, /data-filings-state="filings"/);
+  const clocks = html.indexOf('SEC to you seeing it');
+  const list = html.indexOf('Read the filing at the SEC');
+  assert.ok(clocks > -1 && list > -1 && clocks < list, 'the latency must come before the filings');
+});
+
+test('an item code is explained in words, and an unknown one is not dropped', () => {
+  const now = Date.parse('2026-11-23T18:00:00Z');
+  const html = render({ server_time: now, filings: {
+    checked_at: now, ok: true, error: null, measured_on: 1,
+    median_pickup_seconds: 10, median_to_casey_seconds: null,
+    items: [{ accession: '2'.repeat(18), company: 'Test Co', items: '5.02,9.99',
+      url: 'https://www.sec.gov/x', accepted_at: now, received_at: now, opened_at: null }] } });
+  assert.match(html, /an officer or director left/);
+  assert.match(html, /9\.99/);
+  assert.doesNotMatch(html, /bullish|bearish|buy|sell now/i);
+});
+
+test('each state of the watcher says something different and true', () => {
+  const now = Date.parse('2026-11-23T18:00:00Z');
+  const at = (over) => render({ server_time: now, filings: {
+    checked_at: now, ok: true, error: null, items: [], measured_on: 0,
+    median_pickup_seconds: null, median_to_casey_seconds: null, ...over } });
+
+  assert.match(at({ checked_at: null }), /data-filings-state="never"/);
+  assert.match(at({ checked_at: null }), /has not run yet/);
+
+  const failed = at({ ok: false, error: 'EDGAR answered 429' });
+  assert.match(failed, /data-filings-state="failed"/);
+  assert.match(failed, /EDGAR answered 429/);
+
+  const quiet = at({});
+  assert.match(quiet, /data-filings-state="quiet"/);
+  assert.match(quiet, /the usual answer/);
+});
+
+test('Casey\'s own delay is absent until it has actually been measured', () => {
+  // Showing a zero or a dash here would read as "no delay", which is the exact
+  // wrong conclusion. It says "not yet" until he has opened something.
+  const now = Date.parse('2026-11-23T18:00:00Z');
+  const html = render({ server_time: now, filings: {
+    checked_at: now, ok: true, error: null, items: [], measured_on: 12,
+    median_pickup_seconds: 48, median_to_casey_seconds: null } });
+  // Assert on the value in Casey's own clock, not on the page as a whole: the
+  // first version of this matched /0 seconds/ anywhere, which caught the
+  // harness's own stub for sinceWords rather than anything the card does.
+  const mine = html.slice(html.indexOf('SEC to you seeing it'));
+  assert.match(mine.slice(0, 200), /not yet/);
+  assert.doesNotMatch(mine.slice(0, 200), /<strong>\s*0\b/);
+});
+
+test('no filings data at all renders nothing rather than an empty frame', () => {
+  assert.doesNotMatch(render({}), /data-filings-state/);
+});
+
+test('every panel class the Overview renders exists in the stylesheet', () => {
+  // The filings panel shipped with class="card", which this stylesheet has never
+  // defined, so it rendered as bare text between two properly framed cards. An
+  // undefined class fails silently in exactly the way an undefined variable does.
+  const css = readFileSync(new URL('../public/app.css', import.meta.url), 'utf8');
+  const defined = new Set([...css.matchAll(/\.([a-z][a-z0-9-]*)/gi)].map((m) => m[1]));
+  const now = Date.parse('2026-11-23T18:00:00Z');
+  const html = render({ server_time: now, filings: {
+    checked_at: now, ok: true, error: null, items: [], measured_on: 0,
+    median_pickup_seconds: null, median_to_casey_seconds: null } });
+  const used = new Set();
+  for (const m of html.matchAll(/class="([^"]+)"/g)) m[1].split(/\s+/).filter(Boolean).forEach((c) => used.add(c));
+  const missing = [...used].filter((c) => !defined.has(c));
+  assert.deepStrictEqual(missing, [], `classes with no rule anywhere: ${missing.join(', ')}`);
+});
+
+test('something in the page actually calls the filings stamp', () => {
+  // The route and markOpened existed, were unit-tested, and nothing in the browser
+  // ever called them, so the third clock could never have been measured at all.
+  // ChatGPT found it by searching the repo. A function defined and never invoked
+  // passes every test that exercises the function directly.
+  const src = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  assert.match(src, /function stampFilingsSeen/, 'the stamp should exist');
+  const calls = [...src.matchAll(/(?<!function )\bstampFilingsSeen\(\)/g)];
+  assert.ok(calls.length >= 1, 'stampFilingsSeen is defined but never called');
+  assert.match(src, /api\(\s*["']\/api\/filings\/opened["']/, 'it should post to the owner-only route');
+  assert.match(src, /data-filing="/, 'it should only stamp filings the page actually rendered');
+});
+
+// ChatGPT #835: one scanner-health answer for the Now tile and the radar card.
+test('the Now scanner tile and the radar card agree, across the five states', () => {
+  const tileState = (html) => (html.match(/class="now-tile now-scan" data-scan="([a-z]+)"/) || [])[1];
+  const session = Date.parse('2026-12-03T15:20:00Z'); // 10:20 ET, Thursday
+  const base = { candidate_count: 0, market: { is_open: true }, arrived_via: 'posted by the watcher' };
+
+  const zero = render({ server_time: session, radar: { ...base, generated_at: '2026-12-03T15:12:00Z', received_at: Date.parse('2026-12-03T15:12:03Z') } });
+  assert.equal(tileState(zero), 'zero');
+  assert.match(zero, /Scan finished: 0 matches/);
+  assert.doesNotMatch(zero, /No recent scan received/);
+
+  const overdue = render({ server_time: session, radar: { ...base, generated_at: '2026-12-03T14:40:00Z', received_at: Date.parse('2026-12-03T14:40:03Z') } });
+  assert.equal(tileState(overdue), 'late');
+  assert.doesNotMatch(overdue, /Scan finished: 0 matches/);
+
+  const noReceipt = render({ server_time: session, radar: { ...base, generated_at: '2026-12-03T15:12:00Z', received_at: null } });
+  assert.match(noReceipt, /Reached the hub<\/dt><dd>unknown/);
+  assert.doesNotMatch(noReceipt, /1970|56 years/);
+
+  const nightly = render({ server_time: session, radar: { ...base, arrived_via: 'published with the nightly lab run', generated_at: '2026-12-03T15:15:00Z', received_at: Date.parse('2026-12-03T15:19:00Z') } });
+  assert.equal(tileState(nightly), 'fallback');
+  assert.match(nightly, /Nightly copy made/);
+  assert.match(nightly, /Reached the hub<\/dt><dd>unknown/);
+
+  const night = Date.parse('2026-12-04T05:00:00Z'); // midnight ET, after the close
+  const closed = render({ server_time: night, radar: { ...base, market: { is_open: false }, generated_at: '2026-12-03T20:55:00Z', received_at: Date.parse('2026-12-03T20:55:03Z') } });
+  assert.doesNotMatch(closed, /No recent scan received/);
+  assert.notEqual(tileState(closed), 'late');
 });

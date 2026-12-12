@@ -188,7 +188,36 @@ function quote(raw: unknown) {
   };
 }
 
+function coverageCount(value: unknown): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+function cleanCoverage(raw: unknown) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const coverage = obj(raw);
+  const market = obj(coverage.market_filter);
+  const reasons = arr(coverage.rejection_reasons).flatMap((item) => {
+    const row = obj(item);
+    const reason = str(row.reason, 80)?.trim();
+    const count = coverageCount(row.count);
+    return reason && count !== null ? [{ reason, count }] : [];
+  });
+  return {
+    symbols_discovered: coverageCount(coverage.symbols_discovered),
+    symbols_evaluated: coverageCount(coverage.symbols_evaluated),
+    symbols_qualified: coverageCount(coverage.symbols_qualified),
+    symbols_rejected: coverageCount(coverage.symbols_rejected),
+    rejection_reasons: reasons,
+    discovery_failures: arr(coverage.discovery_failures).flatMap((value) => {
+      const source = str(value, 80);
+      return source ? [source] : [];
+    }),
+    market_filter: { passed: bool(market.passed), context: str(market.context, 240) },
+  };
+}
+
 export interface Radar {
+  scan_coverage: ReturnType<typeof cleanCoverage>;
   generated_at: string | null;
   published_at: string | null;
   market: { phase: string | null; is_open: boolean | null; next_open: string | null; next_close: string | null };
@@ -237,6 +266,7 @@ export function clean(raw: unknown, via: Radar["arrived_via"]): Radar {
       social: str(sys.stocktwits, 80),
     },
     note: str(sys.note, 400),
+    scan_coverage: cleanCoverage(d.scan_coverage),
     candidate_count: all.length,
     candidates: all.slice(0, MAX_CANDIDATES).map((c) => candidate(c, str(d.generated_at, 60), str(d.published_at, 60))).filter((c) => c.symbol),
     research_log: arr(d.research_log)
@@ -328,6 +358,7 @@ export async function current(env: Env) {
   const age = ageMinutes(pick.radar, now);
   return {
     ...pick.radar,
+    scan_coverage: pick.radar.scan_coverage ?? null,
     // Re-aged from each quote's own unchanged timestamp, never from the stored age, and
     // never from when the hub happened to receive the scan. An unreadable or missing
     // time stays unknown rather than being given a number.
@@ -336,6 +367,9 @@ export async function current(env: Env) {
       return { ...q, age_seconds: ms === null ? null : Math.max(0, Math.round((now - ms) / 1000)) };
     }),
     age_minutes: age,
+    // When the hub actually received this copy, so a finished scan with no matches
+    // can be told apart from a scan that never arrived.
+    received_at: pick.stored_at ?? null,
     stale: age === null || age > STALE_AFTER_MINUTES,
     live_feed_connected: !!posted && now - posted.stored_at < 2 * 60 * 60_000,
   };

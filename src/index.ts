@@ -12,6 +12,10 @@ import * as assistant from "./assistant";
 import * as calendar from "./calendar";
 import * as auth from "./auth";
 import * as db from "./db";
+import * as edgar from "./edgar";
+import * as runner from "./runner";
+import * as notebook from "./notebook";
+import * as ticks from "./ticks";
 import * as news from "./news";
 import * as radar from "./radar";
 import * as research from "./research";
@@ -308,8 +312,12 @@ async function apiRoute(request: Request, env: HubEnv, url: URL, ctx: ExecutionC
     }
   }
 
+  if (path === "/api/ticks" && method === "GET") {
+    return json(await ticks.forOwner(env, Date.now()));
+  }
+
   if (path === "/api/state" && method === "GET") {
-    const [board, chat, open, answered, plans, rules, links, seen, lab, scan, headlines, macroCalendar] = await Promise.all([
+    const [board, chat, open, answered, plans, rules, links, seen, lab, scan, headlines, filings, macroCalendar] = await Promise.all([
       db.buildBoard(env),
       db.readChat(env, owner, { limit: 40, mark_read: false }),
       db.listDecisions(env, owner, { status: "open" }),
@@ -321,6 +329,7 @@ async function apiRoute(request: Request, env: HubEnv, url: URL, ctx: ExecutionC
       research.getResearch(env).catch(() => null),
       radar.current(env).catch(() => null),
       news.current(env).catch(() => null),
+      edgar.view(env).catch(() => null),
       calendar.current(env).catch(() => null),
     ]);
     return json({
@@ -336,7 +345,10 @@ async function apiRoute(request: Request, env: HubEnv, url: URL, ctx: ExecutionC
       seen,
       helpers: await assistant.status(env),
       radar: scan,
+      notebook: await notebook.read(env).catch(() => null),
+      scan_runner: await db.getSetting(env, runner.RUNNER_SETTING).then((v) => (v ? JSON.parse(v) : null), () => null),
       news: headlines,
+      filings,
       calendar: macroCalendar,
       research: lab && lab.summary ? { ...lab.summary, read_at: lab.fetched_at, problem: lab.problem ?? null } : { unavailable: lab?.problem ?? "The lab's results have not been read yet." },
       jobs: await tasks.listTasks(env, owner, { status: "all", limit: 100 }),
@@ -398,10 +410,30 @@ async function apiRoute(request: Request, env: HubEnv, url: URL, ctx: ExecutionC
   // Changing what kind of record something is belongs to Casey alone, so this is
   // the only door to it. Without it the rule would be unenforceable in practice
   // rather than strict: the AIs cannot do it and he would have had no way either.
+  if (path === "/api/filings/opened" && method === "POST") {
+    // Only this route stamps opened_at, and only the owner reaches it. An AI
+    // reading the hub is not Casey looking at his phone; counting it as such
+    // would quietly corrupt the one number the watcher exists to produce.
+    const body = await readJson(request);
+    const list = Array.isArray(body.accessions) ? body.accessions.map(String) : [];
+    return json({ marked: await edgar.markOpened(env, list, Date.now()) });
+  }
+
   m = path.match(/^\/api\/plans\/([^/]+)\/record-kind$/);
   if (m && method === "POST") {
     const body = await readJson(request);
-    return json(await db.savePlan(env, owner, { id: decodeURIComponent(m[1]), record_kind: body.record_kind }));
+    // This forwarded record_kind alone, so when recording a holding began to
+    // require the broker facts behind it, Casey's own correction button had no
+    // way to send them and every reclassification failed. The guard is right;
+    // the route was simply deaf to the rest of the form.
+    return json(await db.savePlan(env, owner, {
+      id: decodeURIComponent(m[1]),
+      record_kind: body.record_kind,
+      quantity: body.quantity,
+      average_cost: body.average_cost,
+      observed_at: body.observed_at,
+      observed_source: body.observed_source,
+    }));
   }
 
   if (path === "/api/rules" && method === "POST") return json(await db.newRulesVersion(env, owner, await readJson(request)));
@@ -476,5 +508,15 @@ export default {
     // Narrow first, so the Preview's own origin is what everything downstream sees.
     const scoped = previewEnv(env);
     return providerFor(originFor(request, scoped)).fetch(request, scoped, ctx);
+  },
+
+  // Polls EDGAR. A scheduled run that dies quietly is the failure we spent today
+  // fixing, so edgar.poll records every outcome, success or not, and the page
+  // reads that record rather than inferring from silence.
+  async scheduled(_event: ScheduledController, env: HubEnv, ctx: ExecutionContext): Promise<void> {
+    const scoped = previewEnv(env);
+    if (scoped.HUB_ENV === "preview") return; // a preview must never reach the network on a timer
+    ctx.waitUntil(edgar.poll(scoped, Date.now()).then(() => undefined, () => undefined));
+    ctx.waitUntil(runner.maybeStartScan(scoped, Date.now()).then(() => undefined, () => undefined));
   },
 } satisfies ExportedHandler<HubEnv>;

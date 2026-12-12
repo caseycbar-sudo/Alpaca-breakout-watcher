@@ -64,6 +64,26 @@ describe("receiving a scan", () => {
 });
 
 describe("reading the radar", () => {
+  it("retains coverage and rejection counts through storage on a zero-candidate scan", async () => {
+    const coverage = {
+      symbols_discovered: 12, symbols_evaluated: 12, symbols_qualified: 0, symbols_rejected: 12,
+      rejection_reasons: [{ reason: "price", count: 12 }],
+      discovery_failures: [], market_filter: { passed: true, context: "regular session" },
+    };
+    await radar.receive(armed(), post({ ...SCAN, candidates: [], scan_coverage: coverage }, "shared-secret"));
+    const shown = await radar.current(base);
+    expect(shown?.candidate_count).toBe(0);
+    expect(shown?.scan_coverage).toEqual(coverage);
+  });
+
+  it("keeps missing and invalid counts unknown", () => {
+    const clean = (value: unknown) => radar.clean({ scan_coverage: value }, "posted by the watcher").scan_coverage;
+    expect(clean(undefined)).toBeNull();
+    expect(clean({ symbols_discovered: -1, symbols_rejected: false, symbols_qualified: 0 })).toMatchObject({
+      symbols_discovered: null, symbols_evaluated: null, symbols_rejected: null, symbols_qualified: 0,
+    });
+  });
+
   it("ignores a copy with no timestamp rather than calling it the newest", async () => {
     // The public repo has long carried an empty placeholder dashboard with no time on it.
     const empty = radar.clean({ schema_version: 1, generated_at: null, candidates: [] }, "published with the nightly lab run");

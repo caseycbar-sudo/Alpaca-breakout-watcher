@@ -13,6 +13,7 @@
   const TABS = ["today", "jobs", "chat", "trades", "research", "rules", "ais"];
 
   let S = null; // latest state from the server
+  let TICKS = null, TICKS_AT = 0; const TICK_HIST = {}; // 15-second market data, see pollTicks
   let tab = TABS.includes(sessionStorage.getItem("tab")) ? sessionStorage.getItem("tab") : "today";
   let olderChat = []; // pages loaded with "Show earlier messages"
   let hasOlder = false;
@@ -511,6 +512,149 @@
     </section>`;
   }
 
+  // ---------------------------------------------------------------- Now
+  // Casey's first screen (plan #817-#823): is the market open, is the scanner
+  // actually working, what are the watched tickers doing, and what has the team
+  // learned. A finished scan with no matches must look different from a scan
+  // that never arrived, so the tile reads the hub's receipt time, not just a count.
+  // ChatGPT #822: a crossing counts only when two consecutive fresh trades in
+  // the same session sit on opposite sides of the level. After a first load, a
+  // gap or a stale tile we only say above or below. Mutates tiles and history.
+  function markCrossings(tiles, hist, gap) {
+    for (const t of tiles) {
+      const prev = hist[t.symbol];
+      t.crossed = null;
+      // ChatGPT #830: the newer trade must be strictly later, and the level the
+      // same; out-of-order data or a revised level resets instead of crossing.
+      const later = prev && Date.parse(t.trade_at) > Date.parse(prev.trade_at);
+      const sameLevel = prev && prev.level === t.breakout_level;
+      if (!gap && prev && !t.stale && t.side && prev.side && later && sameLevel && prev.side !== t.side
+          && String(prev.trade_at).slice(0, 10) === String(t.trade_at).slice(0, 10)) t.crossed = t.side === "above" ? "up" : "down";
+      hist[t.symbol] = t.stale || !t.side ? null : { side: t.side, trade_at: t.trade_at, level: t.breakout_level };
+    }
+    return tiles;
+  }
+
+  function tickTime(iso) {
+    const ms = Date.parse(iso || "");
+    if (!Number.isFinite(ms)) return "time unknown";
+    return new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
+  }
+
+  // One scanner-health answer for the whole page (ChatGPT #835): the Now tile
+  // reads the same scanClock as the radar card, so they cannot disagree.
+  function scanTile() {
+    const r = S.radar;
+    if (!r) return `<div class="now-tile now-scan" data-scan="missing"><h3>Scanner</h3>
+      <p class="now-big">No scan has reached the hub</p><p class="quiet">Nothing received is not the same as nothing found.</p></div>`;
+    const clock = scanClock(S.server_time, r.generated_at, r.market?.is_open);
+    const fallback = /nightly/.test(String(r.arrived_via || ""));
+    const recMs = Number(r.received_at);
+    const recWords = !fallback && Number.isFinite(recMs) && recMs > 0
+      ? sinceWords(Math.max(0, Math.round((S.server_time - recMs) / 1000))) : "unknown";
+    const scanned = r.coverage?.symbols_scanned ?? r.coverage?.evaluated ?? null;
+    const state = clock.state === "late" ? "late" : clock.state === "unknown" ? "unknown" : fallback ? "fallback"
+      : r.candidate_count > 0 ? "matches" : "zero";
+    const big = state === "late" ? "No recent scan received"
+      : state === "unknown" ? "Scan time unknown"
+      : state === "fallback" ? "Only the nightly copy: no watcher scan received"
+      : state === "matches" ? `${count(r.candidate_count, "match", "matches")} found`
+      : "Scan finished: 0 matches";
+    return `<div class="now-tile now-scan" data-scan="${state}"><h3>Scanner</h3>
+      <p class="now-big">${esc(big)}</p>
+      <dl class="now-facts">
+        <div><dt>${fallback ? "Nightly copy made" : "Scan made"}</dt><dd>${esc(elapsedWords(clock).replace(/^Last scan /, ""))}</dd></div>
+        <div><dt>Reached the hub</dt><dd>${esc(recWords)}</dd></div>
+        <div><dt>Stocks checked</dt><dd>${scanned === null ? "not reported yet" : esc(String(scanned))}</dd></div>
+      </dl>
+      ${state === "late" || state === "unknown" ? `<p class="quiet">The last result is shown below as dated context, not as now.</p>` : ""}</div>`;
+  }
+
+  function tickTile(t) {
+    if (t.stale || t.price === null) {
+      return `<div class="tk" data-tick="stale"><b>${esc(t.symbol)}</b><span class="tick-price">No fresh price</span>
+        <span class="tick-time">last trade ${esc(tickTime(t.trade_at))}</span></div>`;
+    }
+    const pct = t.day_change_pct;
+    const dir = pct === null ? "" : pct >= 0 ? "up" : "down";
+    const level = t.breakout_level === null ? `<span class="tick-level">breakout level after 9:35 ET</span>`
+      : `<span class="tick-level" data-side="${esc(t.side || "")}">${t.crossed ? (t.crossed === "up" ? "crossed above" : "crossed below") : esc(t.side || "")} ${esc(money(t.breakout_level))}</span>`;
+    return `<div class="tk" data-tick="${dir}" ${t.crossed ? `data-crossed="${esc(t.crossed)}"` : ""}>
+      <b>${esc(t.symbol)}</b><span class="tick-price num">${esc(money(t.price))}</span>
+      <span class="tick-pct">${pct === null ? "" : `${pct >= 0 ? "+" : ""}${esc(String(pct))}%`}</span>
+      ${t.volume_vs_yesterday === null ? "" : `<span class="tick-vol">volume ${esc(String(t.volume_vs_yesterday))}x yesterday</span>`}
+      ${level}
+      <span class="tick-time">trade ${esc(tickTime(t.trade_at))} · quote ${esc(tickTime(t.quote_at))}</span></div>`;
+  }
+
+  function tickGrid() {
+    const d = typeof TICKS !== "undefined" ? TICKS : null;
+    if (!d) return `<p class="quiet">Loading market data…</p>`;
+    if (d.state === "no_key") return `<p class="now-off">${esc(d.message)}</p>`;
+    if (d.state === "error") return `<p class="now-off">${esc(d.message)}</p>`;
+    if (d.state === "closed") return `<p class="now-off">${esc(d.message)}${d.next_open ? ` Next open: ${esc(new Date(d.next_open).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }))}.` : ""}</p>`;
+    if (!d.tiles.length) return `<p class="quiet">No symbols to watch yet.</p>`;
+    return `<p class="tick-head">${esc(d.label)} from ${esc(String(d.feed).toUpperCase())}. Hub fetched ${esc(tickTime(d.fetched_at))}.
+      ${d.session_open_by_clock ? "" : "Market closed: these are the last prices."}</p>
+      <div class="tick-grid">${d.tiles.map(tickTile).join("")}</div>
+      <p class="quiet small-copy">For watching, not a buy signal. The lab shows this breakout setup losing money.</p>`;
+  }
+
+  function lessonList(lessons) {
+    if (!lessons?.length) return `<p class="quiet">No lessons recorded yet.</p>`;
+    return `<ul class="lesson-list">${lessons.map((l) => `<li><span>${esc(l.text)}</span>
+      <small>${l.confirmed_by ? `Confirmed by ${esc(l.confirmed_by)}` : "Not yet confirmed by a second AI"}</small></li>`).join("")}</ul>`;
+  }
+
+  function stageTrack(stage) {
+    const steps = ["idea", "tested", "unseen", "paper", "live", "lesson"];
+    // A retired idea shows how far it got (tested) and that it stopped there.
+    const at = stage === "retired" ? 2 : steps.indexOf(stage);
+    return `<ol class="stage-track" data-stage="${esc(stage)}">${steps.map((s, i) =>
+      `<li class="${i < at ? "done" : stage === "retired" ? "off" : i === at ? "here" : ""}">${esc({ idea: "Idea", tested: "Tested", unseen: "Unseen", paper: "Paper", live: "Small live", lesson: "Lesson" }[s])}</li>`).join("")}</ol>`;
+  }
+
+  function experimentCard(e, full) {
+    const rows = Array.isArray(e.result?.rows) ? e.result.rows : [];
+    return `<article class="exp-card" data-stage="${esc(e.stage)}">
+      <div class="exp-head"><h3>${esc(e.title)}</h3><span class="exp-stage">${esc(e.stage_words)}</span></div>
+      ${stageTrack(e.stage)}
+      ${e.stage === "retired" && e.retired_reason ? `<p class="exp-retired">Retired: ${esc(e.retired_reason)}</p>` : ""}
+      <p class="exp-claim">${esc(e.claim)}</p>
+      ${e.result_summary ? `<p class="exp-result">${esc(e.result_summary)}</p>` : ""}
+      ${full ? `<dl class="exp-facts">
+        ${e.comparison ? `<div><dt>Compared against</dt><dd>${esc(e.comparison)}</dd></div>` : ""}
+        ${e.change_mind ? `<div><dt>What would have changed our mind</dt><dd>${esc(e.change_mind)}</dd></div>` : ""}
+        ${e.rules_ref ? `<div><dt>Frozen rules</dt><dd>${esc(e.rules_ref)}</dd></div>` : ""}
+        ${e.data_window ? `<div><dt>Data</dt><dd>${esc(e.data_window)}</dd></div>` : ""}
+        ${e.stop_origin ? `<div><dt>Stop</dt><dd>${esc(e.stop_origin)}</dd></div>` : ""}
+        ${e.caveat ? `<div><dt>Caveat</dt><dd>${esc(e.caveat)}</dd></div>` : ""}
+        <div><dt>Second AI</dt><dd>${e.reviewer ? `${esc(e.reviewer)}: ${e.review_kind === "reproduced" ? "reproduced the result" : "read the report only"}${e.review_ref ? ` (${esc(e.review_ref)})` : ""}` : "not reviewed yet"}</dd></div>
+      </dl>
+      ${rows.length ? `<table class="exp-table"><thead><tr>${Object.keys(rows[0]).map((k) => `<th>${esc(k)}</th>`).join("")}</tr></thead>
+        <tbody>${rows.map((r) => `<tr>${Object.values(r).map((v) => `<td>${esc(String(v))}</td>`).join("")}</tr>`).join("")}</tbody></table>` : ""}` : ""}
+      ${e.lessons?.length ? `<div class="exp-lessons"><h4>What we learned</h4>${lessonList(e.lessons)}</div>` : ""}
+    </article>`;
+  }
+
+  function notebookPanel(full) {
+    const nb = S.notebook;
+    if (!nb) return "";
+    return `<section class="v2-card notebook" id="notebook"><div class="deck-row"><h2>Lab notebook</h2>
+      ${full ? "" : `<button type="button" class="v2-more" data-tab-link="research">Open the notebook</button>`}</div>
+      <p class="sub">Every idea we test, where it got to, and what it taught us.</p>
+      ${nb.experiments.length ? nb.experiments.map((e) => experimentCard(e, full)).join("") : `<p class="quiet">No experiments recorded yet.</p>`}
+      ${full ? `<h3 class="v2-sub">All lessons</h3>${lessonList(nb.lessons)}` : ""}
+    </section>`;
+  }
+
+  function nowPanel() {
+    return `<section class="v2-card now" id="now"><h2>Now</h2>
+      ${scanTile()}
+      <div id="now-ticks">${tickGrid()}</div>
+    </section>`;
+  }
+
   function renderToday() {
     const need = needsYou();
     const stops = S.board.exceptions.filter((e) => e.level === "stop");
@@ -569,7 +713,7 @@
             // that is what stopped means. The first line Casey reads should not say
             // calm while the instrument feeding this page is not running.
             ? `<section class="v2-alert"><div class="ic">!</div><div>
-                 <h3>The scanner has stopped</h3>
+                 <h3>No recent scan received</h3>
                  <p>Nothing has been scanned for ${esc(longSince(scanStopped))}. The hub is working; the watcher that feeds it is not, so the market numbers below are from then.</p></div></section>`
             : `<section class="v2-alert calm"><div class="ic">✓</div><div>
                <h3>Nothing needs you</h3>
@@ -629,21 +773,33 @@
     // then anything waiting on him, then his money. The workspace deck is good
     // and it is still an orientation panel: it was sitting above the account
     // total, so the balance had six screens of scrolling in front of it.
+    const more = `<details class="v2-card ov-more"><summary>More from the hub: news, filings, team, rules</summary>
+      <div class="ov-more-body">
+      ${ticker()}
+      ${workspaceDeck()}
+      ${newsPanel}
+      ${macroPanel}
+      ${filingsPanel()}
+      ${held}
+      ${labFindings()}
+      ${rules}
+      ${driftline()}
+      </div></details>`;
+    // Plan #817-#823: needs-you first, then the Now screen and the notebook.
+    // Everything that used to fill this page is still here, folded below, so no
+    // state or warning disappears; it just stops crowding the first screen.
     return `<div class="v2 command-view">
+      <div class="ov-col">
       ${alert}
       ${needed}
       ${flagList}
       ${hero}
-      ${ticker()}
-      ${newsPanel}
-      ${macroPanel}
-      ${workspaceDeck()}
-      ${activityDeck()}
-      ${held}
-      ${labFindings()}
-      ${labCard()}
-      ${rules}
-      ${driftline()}
+      ${notebookPanel(false)}
+      </div>
+      <div class="ov-col">
+      ${nowPanel()}
+      </div>
+      ${more}
     </div>`;
   }
 
@@ -652,11 +808,24 @@
   // scanned, and how long until it scans again. That is the hub's own time, not
   // market data, so it can tick without pretending a price is updating. Prices
   // and candidates still only change when a scan arrives.
-  const SCAN_EVERY_MS = 5 * 60 * 1000;
+  // The hub starts a scan every 10 minutes in the regular session (src/runner.ts).
+  const SCAN_EVERY_MS = 10 * 60 * 1000;
 
   /** Exported shape for checks: where we are in the scan cycle, from the clock alone. */
   // Three missed cycles. One late scan is weather; three is a stopped scanner.
   const LATE_AFTER_MS = 3 * SCAN_EVERY_MS;
+
+  // The scanner's schedule: the hub starts it every 10 minutes from 9:30 to 16:00
+  // Eastern on weekdays (src/runner.ts). Outside that window no scan is due, and
+  // calling the scanner late then is a false alarm. Holidays are not known here,
+  // so on a holiday this can still say "no recent scan", which is true.
+  function scanExpected(now) {
+    const parts = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(now));
+    const get = (t) => parts.find((p) => p.type === t)?.value || "";
+    const day = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(get("weekday"));
+    const mins = Number(get("hour")) * 60 + Number(get("minute"));
+    return day >= 1 && day <= 5 && mins >= 570 && mins < 990; // to 16:30, so the last run can land
+  }
 
   function scanClock(now, generatedAt, isOpen) {
     const at = typeof generatedAt === "string" && /[Tt ].*(?:[Zz]|[+-]\d{2}:?\d{2})$/.test(generatedAt)
@@ -671,7 +840,10 @@
     // A scan can land a little late, which is not worth shouting about. A scan that
     // has not landed in three cycles has stopped, and saying "due now" then implies
     // one is coming. The scanner was dead for two days reading exactly that.
-    if (since * 1000 >= LATE_AFTER_MS) return { state: "late", since, until: null, fraction: 1 };
+    if (since * 1000 >= LATE_AFTER_MS) {
+      // Overdue only counts against the hours the scanner actually runs.
+      return { state: scanExpected(now) ? "late" : "idle", since, until: null, fraction: 1 };
+    }
     if (until <= 0) return { state: "due", since, until: 0, fraction: 1 };
     return { state: "waiting", since, until, fraction: Math.min(1, (now - at) / SCAN_EVERY_MS) };
   }
@@ -680,7 +852,8 @@
     if (clock.state === "unknown") return "Scan time unavailable";
     if (clock.state === "closed") return "Next scan when the market reopens";
     if (clock.state === "due") return "Next scan due now";
-    if (clock.state === "late") return "No scan arriving. The scanner has stopped.";
+    if (clock.state === "late") return "No recent scan received.";
+    if (clock.state === "idle") return "Outside scanning hours. The next run is due when the market reopens.";
     const m = Math.floor(clock.until / 60), s = clock.until % 60;
     return `Next scan in ${m}:${String(s).padStart(2, "0")}`;
   }
@@ -746,11 +919,11 @@
       : closed ? "Market closed at last scan"
       : !recent ? "Scan needs a refresh"
       : v.market?.is_open === true ? "Market open at last scan" : "Session not reported";
-    // dead and !recent are the same 15-minute threshold, so they share one state
+    // dead and !recent are the same 30-minute threshold, so they share one state
     // name. What changed is the wording, not the number of states.
     const status = !v ? "missing" : dead || !recent ? "late" : closed ? "closed" : "reported";
     const n = knownCount ? v.candidate_count : null;
-    const title = dead ? "The scanner has stopped"
+    const title = dead ? "No recent scan received"
       : n === null ? "Radar awaiting data"
       : n === 0 ? "No names qualified"
       : `${n} ${n === 1 ? "name" : "names"} qualified`;
@@ -765,12 +938,21 @@
       ["review", "Independent review", "Evidence awaiting another pair of eyes", "amber"],
       ["blocked", "Blocked", "A dependency needs attention", "coral"],
     ];
+    // Measured at 390px, this panel was 994px and the team panel below it 1262px:
+    // together 62% of the whole Overview, sitting between Casey's account value
+    // and his research. Both were signposts to tabs that already hold the same
+    // thing in full, so he scrolled two screens of signposts to reach anything.
+    // Casey: "I can't find anything in it." Gone from here: the landing-page
+    // headline he had already asked twice to shrink, the orbit emblem, the synced
+    // stamp, and the per-lane descriptions. What stays is the part that is not a
+    // signpost: the radar, which says whether the scanner is running at all.
     return `<section class="command-deck" aria-labelledby="deck-title">
-      <div class="deck-heading"><span class="deck-eyebrow">THE DRIFTLINE WORKSPACE</span><span class="deck-stamp">State synced ${esc(new Date(now).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }))}</span></div>
-      <div class="deck-intro"><div><h1 id="deck-title">See the work.<br><em>Find the next move.</em></h1><p>Research, decisions and your AI team. <br>One place to see what is moving forward.</p></div>
-        <div class="deck-emblem" aria-hidden="true"><span class="orbit orbit-one"></span><span class="orbit orbit-two"></span><span class="orbit orbit-three"></span><span class="orbit-core">D<span>DRIFTLINE</span></span></div></div>
-      <div class="deck-lanes" aria-label="Reported project work">${lanes.map(([key,label,note,color]) => `<button type="button" class="deck-lane ${color}" data-deck-job-status="${key}"><span class="lane-count">${esc(counts[key] || 0)}</span><span class="lane-label">${label}</span><small>${note}</small><span class="lane-link">View jobs</span></button>`).join("")}</div>
-      <p class="deck-footnote">${esc(counts.done || 0)} jobs completed at this sync. Agents work during their sessions; a job status does not mean someone is online.</p>
+      <div class="deck-row">
+        <h2 id="deck-title">The workspace</h2>
+        <button type="button" class="deck-text-link" data-tab-link="jobs">All jobs</button>
+      </div>
+      <div class="deck-lanes tight" aria-label="Reported project work">${lanes.filter(([key]) => Number(counts[key] || 0) > 0).map(([key,label,,color]) => `<button type="button" class="deck-lane ${color}" data-deck-job-status="${key}"><span class="lane-count">${esc(counts[key] || 0)}</span><span class="lane-label">${label}</span></button>`).join("") || `<p class="sub">No jobs are open.</p>`}</div>
+      <p class="deck-footnote">${esc(counts.done || 0)} done. A job status says what was reported, not that anyone is working now.</p>
       <button type="button" class="deck-radar" data-tab-link="research" data-scan-state="${status}">
         <span class="radar-symbol" data-scan-ring="${esc(clock.state)}" aria-hidden="true"><i></i></span><span class="radar-copy"><span class="deck-eyebrow">MARKET RADAR</span><strong>${esc(title)}</strong><span>${esc(detail)}</span></span>
         <span class="radar-state">${esc(phase)}<small>View research</small></span>
@@ -784,35 +966,90 @@
     </section>`;
   }
 
-  function activityDeck() {
-    const age = at => {
-      if (!Number.isFinite(at) || at > S.server_time) return "time unavailable";
-      const minutes = Math.floor((S.server_time - at) / 60000);
-      return minutes < 1 ? "just now" : minutes < 60 ? `${minutes} min ago` : `${Math.floor(minutes / 60)} hr ago`;
-    };
-    const peopleHere = (S.connections || []).filter(c => c.agent_name).slice(0, 6);
-    const tasks = (S.jobs?.tasks || []).filter(t => ["in_progress", "review", "blocked"].includes(t.status))
-      .sort((a,b) => (b.updated_at || 0) - (a.updated_at || 0)).slice(0, 3);
-    const messages = (S.chat?.messages || []).filter(m => m.author_kind !== "system").slice(-3).reverse();
-    return `<div class="activity-grid">
-      <section class="activity-card"><div class="activity-heading"><div><p class="deck-eyebrow">PEOPLE & PROGRESS</p><h2>Your team’s desk</h2></div><button class="deck-text-link" type="button" data-tab-link="ais">Team</button></div>
-        <div class="desk-people">${peopleHere.length ? peopleHere.map(c => `<button type="button" data-tab-link="ais" class="desk-person"><span class="desk-avatar">${esc(c.agent_name.slice(0, 2))}</span><strong>${esc(c.agent_name)}</strong><small>Seen ${esc(age(c.last_seen))}</small></button>`).join("") : `<p class="sub">No team check-ins reported yet.</p>`}</div>
-        <div class="desk-work">${tasks.length ? tasks.map(t => `<button type="button" class="desk-task" data-deck-job-status="${esc(t.status)}"><span class="status-pill ${esc(t.status)}">${esc(({in_progress:"In progress",review:"Review",blocked:"Blocked"})[t.status])}</span><strong>${esc(t.title)}</strong><small>${esc(t.owner_id || "Unassigned")} · updated ${esc(age(t.updated_at))}</small></button>`).join("") : `<p class="sub">No work is currently reported as in progress, blocked or awaiting review.</p>`}</div>
-      </section>
-      <section class="activity-card"><div class="activity-heading"><div><p class="deck-eyebrow">THE CONVERSATION</p><h2>Latest at the Hub</h2></div><button class="deck-text-link" type="button" data-tab-link="chat">Open chat</button></div>
-        <div class="desk-messages">${messages.length ? messages.map(m => `<button class="desk-message" type="button" data-tab-link="chat"><span><strong>${esc(m.from || m.author_name || "Team")}</strong><small>${esc(age(m.at || m.created_at))}</small></span><p>${esc(String(m.body || "").replace(/\*\*|#{1,6}\s/g, "").slice(0, 190))}${String(m.body || "").length > 190 ? "…" : ""}</p><small>Read full message</small></button>`).join("") : `<p class="sub">The conversation will appear here after the next workspace sync.</p>`}</div>
-      </section>
-    </div>`;
+  // Stamps the filings now on Casey's screen as seen, once each. Fire-and-forget:
+  // a failed stamp costs one data point and must never interrupt the page.
+  let stamping = false;
+  async function stampFilingsSeen() {
+    if (stamping || tab !== "today") return;
+    const unseen = (S?.filings?.items || []).filter((f) => f.opened_at === null).map((f) => f.accession);
+    if (!unseen.length) return;
+    // Only what is actually rendered: a filing held in state but not on the page
+    // has not been seen, and counting it would flatter the one number that matters.
+    const onScreen = unseen.filter((a) => document.querySelector(`[data-filing="${a}"]`));
+    if (!onScreen.length) return;
+    stamping = true;
+    try {
+      await api("/api/filings/opened", { accessions: onScreen });
+      for (const f of S.filings.items) if (onScreen.includes(f.accession)) f.opened_at = Date.now();
+    } catch { /* one lost measurement, not a broken page */ }
+    finally { stamping = false; }
   }
 
-  // The lab, as a picture on the front page rather than a paragraph three taps away.
-  // What the lab found, as pictures rather than a table three taps away. Casey
-  // asked to understand what he is looking at, so each figure answers one
-  // question and says what it rests on. Palette checked with the dataviz
-  // validator against this surface rather than chosen by eye: #27a07d, #c86448
-  // and #4487c9 pass the lightness band, chroma floor, normal-vision separation
-  // and contrast. Colour-blind separation lands at 7.4, inside the band that is
-  // only legal with secondary encoding, so every segment carries its own label.
+  function filingsPanel() {
+    const f = S.filings;
+    if (!f) return "";
+    const when = (ms) => sinceWords(Math.max(0, Math.round(((S.server_time || Date.now()) - ms) / 1000)));
+
+    const secs = (n) => n === null ? null
+      : n < 90 ? `${n} seconds`
+      : n < 5400 ? `${Math.round(n / 60)} minutes`
+      : `${(n / 3600).toFixed(1)} hours`;
+
+    const pickup = secs(f.median_pickup_seconds);
+    const mine = secs(f.median_to_casey_seconds);
+
+    const measure = f.measured_on === 0
+      ? `<p class="sub">Nothing measured yet. Each filing records when the SEC accepted it, when this hub saw it, and when you first opened it.</p>`
+      : `<div class="filing-clocks">
+          <div><span>SEC to this hub</span><strong>${esc(pickup ?? "not measured")}</strong><small>median over ${esc(String(f.measured_on))} filing${f.measured_on === 1 ? "" : "s"}</small></div>
+          <div><span>SEC to you seeing it</span><strong>${esc(mine ?? "not yet")}</strong><small>${mine ? "median, your actual delay" : "measured once you open some"}</small></div>
+        </div>
+        ${mine ? `<p class="sub">That second number is the one that matters. On 17 November, Nvidia moved from $150.45 to $153.07 in the six minutes before CNBC published the statement behind it. Compare it against your own delay before putting more work into speed.</p>` : ""}`;
+
+    let state = "", rows = "";
+    if (!f.checked_at) {
+      state = `<p class="sub">The watcher has not run yet. It is scheduled every five minutes on weekdays while US markets are open.</p>`;
+    } else if (!f.ok) {
+      state = `<p class="filing-problem"><b>The last check failed.</b> ${esc(f.error || "No reason was recorded.")}</p>`;
+    } else if (!f.items.length) {
+      state = `<p class="sub">Checked ${esc(when(f.checked_at))} and nothing has been filed that carries an item code worth showing. That is the usual answer.</p>`;
+    } else {
+      rows = `<ul class="filing-list">${f.items.map((x) => `<li data-filing="${esc(x.accession)}">
+        <div class="filing-top"><b>${esc(x.company)}</b><span>${esc(when(x.accepted_at))}</span></div>
+        <p>${esc(describeFilingItems(x.items))}</p>
+        <a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">Read the filing at the SEC</a>
+      </li>`).join("")}</ul>`;
+      state = `<p class="sub">Checked ${esc(when(f.checked_at))}. These are filings, not advice, and a filing often follows a move rather than causing one.</p>`;
+    }
+
+    return `<section class="v2-card filings" data-filings-state="${esc(!f.checked_at ? "never" : !f.ok ? "failed" : f.items.length ? "filings" : "quiet")}">
+      <h2>Company filings, and how late you are</h2>
+      ${measure}
+      ${state}
+      ${rows}
+    </section>`;
+  }
+
+  // Item codes in plain words. Mirrors src/edgar.ts; an unknown code is shown
+  // rather than dropped, because a code we do not recognise is still a fact.
+  const FILING_ITEMS = {
+    "1.01": "entered a material agreement",
+    "1.03": "bankruptcy or receivership",
+    "2.01": "completed an acquisition or disposal",
+    "2.02": "reported results",
+    "4.01": "changed accountants",
+    "4.02": "said earlier financials cannot be relied on",
+    "5.02": "an officer or director left or was appointed",
+    "7.01": "regulation FD disclosure",
+    "8.01": "other events the company chose to report",
+  };
+
+  function describeFilingItems(items) {
+    const parts = String(items || "").split(",").map((c) => c.trim()).filter(Boolean);
+    if (!parts.length) return "No item codes were listed.";
+    return parts.map((c) => FILING_ITEMS[c] ? `${c}, ${FILING_ITEMS[c]}` : `${c}, a code we do not recognise`).join(". ") + ".";
+  }
+
   const LAB_GOOD = "#27a07d", LAB_BAD = "#c86448", LAB_FLAT = "#4487c9";
 
   function labFindings() {
@@ -999,15 +1236,21 @@
     }
   }
 
-  function planHtml(p) {
+  function planHtml(p, ctx) {
+    const at = ctx?.now ?? Date.now();
+    const snap = ctx?.snapshot ?? null;
     const reviewed = ["reviewed", "authorized"].includes(p.review_state);
     const objected = p.review_state === "objected";
     const approved = p.review_state === "authorized";
     const declined = p.review_state === "declined";
     const history = openHistories.has(p.id) ? historyCache[p.id] : null;
-    const canDecline = !declined && p.order_state === "none";
-    return `<article class="plan" id="plan-${esc(p.id)}">
-      <div class="plan-head"><h3>${esc(p.symbol)}</h3><span class="id">Plan ${esc(p.id)} by ${esc(p.author_name)}, ${esc(ago(p.created_at))}</span></div>
+    // A holding has no order to decline, and decidePlan refuses it, so the
+    // button should not be offered either. Job #17.
+    const canDecline = !declined && p.order_state === "none" && p.record_kind !== "existing_holding";
+    const lapsed = planLapsed(p, at, snap);
+    return `<article class="plan${lapsed ? " lapsed" : ""}" id="plan-${esc(p.id)}"${lapsed ? ' data-plan-lapsed="true"' : ""}>
+      <div class="plan-head"><h3>${esc(p.symbol)}</h3>${lapsed ? `<span class="plan-tag">Out of date</span>` : ""}<span class="id">Plan ${esc(p.id)} by ${esc(p.author_name)}, ${esc(ago(p.created_at))}</span></div>
+      ${lapsedNote(lapsed, p.symbol)}
       <p class="see">${esc(p.what_we_see)}</p>
       ${p.why ? `<p class="see quiet">${esc(p.why)}</p>` : ""}
       <dl>
@@ -1041,44 +1284,112 @@
     </article>`;
   }
 
+  // A plan carries its own expiry date and nothing ever read it, so Grok's two
+  // stop proposals still looked live days after their good_until and after the
+  // positions they protected had been sold. Both facts are already known here;
+  // neither needs a background job rewriting records to surface them. Display
+  // only: nothing below writes anything.
+  function planLapsed(p, now, snapshot) {
+    if (p.order_state === "closed" || p.review_state === "declined") return null;
+
+    // good_until is a plain YYYY-MM-DD day, and a plan is good through the end of
+    // that day, so compare against the day after it rather than its midnight.
+    let expired = null;
+    const d = typeof p.good_until === "string" ? p.good_until.trim() : "";
+    if (/^\d{4}-\d{2}-\d{2}$/.test(d)) {
+      const end = Date.parse(`${d}T23:59:59Z`);
+      if (Number.isFinite(end) && now > end) expired = d;
+    }
+
+    // A plan that protects or exits a position is moot once the position is gone.
+    // Only say so from a snapshot that actually listed positions: a snapshot with
+    // no positions array has not reported, which is not the same as reporting none.
+    let orphaned = false;
+    const held = Array.isArray(snapshot?.positions) ? snapshot.positions : null;
+    // != null, not !== null: these arrive undefined as often as null, and a strict
+    // check called every plan with no stop an orphan.
+    if (held && p.symbol && (p.stop_price != null || p.target_price != null)) {
+      orphaned = !held.some((h) => String(h?.symbol || "").toUpperCase() === String(p.symbol).toUpperCase());
+    }
+    if (!expired && !orphaned) return null;
+    return { expired, orphaned, snapshot_age: snapshot?.observed_at ?? null };
+  }
+
+  function lapsedNote(l, symbol) {
+    if (!l) return "";
+    const bits = [];
+    if (l.expired) bits.push(`its own good-until date passed on ${esc(shortDate(l.expired))}`);
+    if (l.orphaned) bits.push(`the last account snapshot shows no ${esc(symbol)} position for it to act on`);
+    return `<p class="plan-lapsed"><b>Out of date.</b> This plan is still here because nothing deletes a record,
+      but ${bits.join(", and ")}. Read it as history, not as something to act on.</p>`;
+  }
+
   function renderTrades() {
     return `<section class="section"><h2>Trade plans</h2>
       <p class="sub">Every idea is written down here before anything is bought. A second AI ${term("review", "reviews")} it, then you ${term("approve", "approve")} or decline. Declined and unfilled plans stay, because they are part of the learning.</p>
-      ${S.plans.length ? S.plans.map(planHtml).join("") : `<div class="empty">No trade plans yet. When one of your AIs has an idea, it shows up here first, with the price to buy at, where to take profit, and where to get out.</div>`}
+      ${S.plans.length ? S.plans.map((p) => planHtml(p, { now: S.server_time || Date.now(), snapshot: S.board?.snapshot })).join("") : `<div class="empty">No trade plans yet. When one of your AIs has an idea, it shows up here first, with the price to buy at, where to take profit, and where to get out.</div>`}
     </section>`;
   }
 
   // ------------------------------------------------------------ rules
 
+  // Casey: "even when I'm putting in the new rules, it's clunky." The notes were one
+  // wall of text, the editor hid behind a small disclosure with a three-line box,
+  // and the history said why but never what changed. Now: numbers up top, notes
+  // read as a list, one obvious Edit button, a box that grows with the text, and
+  // each version says what it actually changed.
+  function noteGroups(text) {
+    return String(text || "").split(/\n\s*\n/).map((para) => {
+      const head = para.match(/^\s*([A-Z][^:.\n]{2,40}):\s*/);
+      const body = head ? para.slice(head[0].length) : para;
+      const items = body.split(/(?<=\.)\s+(?=[A-Z])/).map((x) => x.trim()).filter(Boolean).map((x) => x[0].toUpperCase() + x.slice(1));
+      return { title: head ? head[1] : "", items };
+    }).filter((g) => g.items.length);
+  }
+
+  function ruleChanges(h, prev) {
+    if (!prev) return ["First version"];
+    const out = [];
+    if (h.max_per_trade !== prev.max_per_trade) out.push(`Most per trade ${money(prev.max_per_trade)} to ${money(h.max_per_trade)}`);
+    if (h.daily_trigger !== prev.daily_trigger) out.push(`Daily stop ${money(prev.daily_trigger)} to ${money(h.daily_trigger)}`);
+    if (h.max_positions !== prev.max_positions) out.push(`Positions ${prev.max_positions} to ${h.max_positions}`);
+    if (h.instruments !== prev.instruments) out.push(`What may be traded: ${h.instruments}`);
+    if ((h.notes || "") !== (prev.notes || "")) out.push("Written rules changed");
+    return out.length ? out : ["No change to the rules themselves"];
+  }
+
   function renderRules() {
     const r = S.rules.current;
-    return `<section class="section"><h2>Your rules, version ${r.version}</h2>
-      <p class="sub">Only you can change these. The hub refuses any plan bigger than your per-trade amount.</p>
-      <ul class="rule-lines">
-        <li><strong>${esc(money(r.max_per_trade))}</strong> at most in any one trade<span class="note">Keeps any single mistake small.</span></li>
-        <li><strong>${esc(money(r.daily_trigger))}</strong> down on the day means no new orders until tomorrow<span class="note">Your ${term("daily stop")}. Checked when an AI looks, not every second.</span></li>
-        <li><strong>${r.max_positions}</strong> positions at most at one time<span class="note">Counts everything you already hold.</span></li>
-        <li><strong>${esc(r.instruments)}</strong><span class="note">What may be traded.</span></li>
-        ${r.notes ? `<li>${esc(r.notes)}</li>` : ""}
-      </ul>
-      <details class="gloss"><summary>Change the rules</summary>
-        <form id="rules-form" class="formgrid">
-          <div class="pair">
-            <div><label for="r-max">Most per trade ($)</label><input id="r-max" name="max_per_trade" type="number" inputmode="decimal" min="1" step="1" value="${r.max_per_trade}" required></div>
-            <div><label for="r-day">Daily stop ($)</label><input id="r-day" name="daily_trigger" type="number" inputmode="decimal" min="1" step="1" value="${r.daily_trigger}" required></div>
-          </div>
-          <div class="pair">
-            <div><label for="r-pos">Positions at once</label><input id="r-pos" name="max_positions" type="number" inputmode="numeric" min="1" step="1" value="${r.max_positions}" required></div>
-            <div><label for="r-inst">What may be traded</label><input id="r-inst" name="instruments" type="text" value="${esc(r.instruments)}" required></div>
-          </div>
-          <div><label for="r-notes">Other rules, in your words</label><textarea id="r-notes" name="notes" rows="3">${esc(r.notes || "")}</textarea></div>
-          <div><label for="r-why">Why are you changing them?</label><input id="r-why" name="change_note" type="text" placeholder="One line, kept in the history" required></div>
-          <div><button class="btn primary" type="submit">Save as version ${r.version + 1}</button></div>
-        </form>
-      </details>
+    const groups = noteGroups(r.notes);
+    const hist = S.rules.history;
+    return `<section class="section rules-top"><div class="rules-head"><h2>Your rules</h2><span class="quiet">Version ${r.version}, ${esc(clock(r.created_at))}</span></div>
+      <p class="sub">Only you can change these.</p>
+      <div class="rule-tiles">
+        <div class="rule-tile"><strong>${esc(money(r.max_per_trade))}</strong><span>most in one trade</span></div>
+        <div class="rule-tile"><strong>${esc(money(r.daily_trigger))}</strong><span>down on the day, then no new orders</span></div>
+        <div class="rule-tile"><strong>${esc(r.max_positions)}</strong><span>positions at once</span></div>
+        <div class="rule-tile wide"><strong>${esc(r.instruments)}</strong><span>what may be traded</span></div>
+      </div>
+      ${groups.map((g) => `<div class="rule-group">${g.title ? `<h3>${esc(g.title)}</h3>` : ""}<ul class="rule-list">${g.items.map((i) => `<li>${esc(i)}</li>`).join("")}</ul></div>`).join("")}
+      <button type="button" class="btn primary rules-edit" data-rules-edit aria-expanded="false" aria-controls="rules-editor">Edit rules</button>
+      <form id="rules-form" class="formgrid rules-editor" hidden>
+        <div class="pair">
+          <div><label for="r-max">Most per trade ($)</label><input id="r-max" name="max_per_trade" type="number" inputmode="decimal" min="1" step="1" value="${r.max_per_trade}" required></div>
+          <div><label for="r-day">Daily stop ($)</label><input id="r-day" name="daily_trigger" type="number" inputmode="decimal" min="1" step="1" value="${r.daily_trigger}" required></div>
+        </div>
+        <div class="pair">
+          <div><label for="r-pos">Positions at once</label><input id="r-pos" name="max_positions" type="number" inputmode="numeric" min="1" step="1" value="${r.max_positions}" required></div>
+          <div><label for="r-inst">What may be traded</label><input id="r-inst" name="instruments" type="text" value="${esc(r.instruments)}" required></div>
+        </div>
+        <div><label for="r-notes">Written rules</label><p class="hint">One rule per sentence. Leave a blank line to start a new group, and start it with a name and a colon, like "Learning trades:".</p><textarea id="r-notes" name="notes" rows="10" data-autogrow>${esc(r.notes || "")}</textarea></div>
+        <div><label for="r-why">Why the change? (optional)</label><input id="r-why" name="change_note" type="text" placeholder="Kept in the history"></div>
+        <div class="rules-actions"><button class="btn primary" type="submit">Save as version ${r.version + 1}</button><button class="btn" type="button" data-rules-cancel>Cancel</button></div>
+      </form>
     </section>
     <section class="section"><h2>How the rules have changed</h2>
-      <ul class="history-list">${S.rules.history.map((h) => `<li><strong>Version ${h.version}</strong> <span class="quiet">${esc(clock(h.created_at))}</span><br>${esc(h.change_note)}</li>`).join("")}</ul>
+      <ul class="history-list">${hist.map((h, i) => `<li><strong>Version ${h.version}</strong> <span class="quiet">${esc(clock(h.created_at))}</span>
+        <ul class="change-list">${ruleChanges(h, hist[i + 1]).map((c) => `<li>${esc(c)}</li>`).join("")}</ul>
+        ${h.change_note ? `<p class="quiet">Why: ${esc(h.change_note)}</p>` : ""}</li>`).join("")}</ul>
     </section>
     <section class="section"><h2>Words used here</h2>
       ${Object.values(GLOSSARY).map(([title, text]) => `<details class="gloss"><summary>${esc(title)}</summary><p>${esc(text)}</p></details>`).join("")}
@@ -1356,9 +1667,9 @@
 
   function renderResearch() {
     const r = S.research;
-    const desk = globalThis.HubResearchDesk?.render({...S, policy: researchPolicy}, researchSymbol, researchCategory) || "";
+    const desk = notebookPanel(true) + (globalThis.HubResearchDesk?.render({...S, policy: researchPolicy}, researchSymbol, researchCategory) || "");
     if (!r || r.unavailable) {
-      return desk + radarPanel() + `<section class="section"><h2>Your breakout lab</h2>
+      return desk + radarPanel() + labCard() + `<section class="section"><h2>Your breakout lab</h2>
         <p class="sub">The hub reads the results your watcher publishes, so every trade idea here can be checked against your own history.</p>
         <p class="banner">${esc(r?.unavailable || "Not read yet.")}</p>
         <div class="actions"><button type="button" class="btn" id="lab-refresh">Try again</button></div></section>`;
@@ -1438,10 +1749,10 @@
     const minute = Math.floor(S.server_time / 60000);
     const slices = {
       jobs: [S.jobs, extraJobs, jobOwner, jobStatus, jobsCursor, minute],
-      today: [S.jobs, S.chat?.messages, S.board, S.decisions.open, S.plans.filter((p) => p.review_state === "reviewed"), S.connections, S.radar, minute],
+      today: [S.jobs, S.chat?.messages, S.board, S.decisions.open, S.plans.filter((p) => p.review_state === "reviewed"), S.connections, S.radar, S.notebook, minute],
       chat: [S.chat.messages.map((m) => m.id), olderChat.length, [...expandedMessages]],
       trades: [S.plans, [...openHistories], Object.keys(historyCache).length, Math.floor(minute / 5)],
-      research: [S.research, S.radar, S.board?.snapshot?.positions, researchSymbol, researchCategory, Math.floor(minute / 5)],
+      research: [S.research, S.notebook, S.radar, S.board?.snapshot?.positions, researchSymbol, researchCategory, Math.floor(minute / 5)],
       rules: [S.rules],
       ais: [S.connections, S.connector_address, S.helpers, Math.floor(minute / 5)],
     };
@@ -1600,6 +1911,7 @@
     sessionStorage.setItem("tab", tab);
     render(true);
     if (scrollTop && tab !== "chat") window.scrollTo(0, 0);
+    if (tab === "today") pollTicks();
   }
 
   async function refresh(force) {
@@ -1620,6 +1932,12 @@
       // The ring fill cannot ship in markup: the CSP drops style attributes.
       // Fill it here so it is never briefly empty waiting for the next tick.
       tickScanClock();
+      // ChatGPT found this in review of #30: the route and markOpened existed and
+      // were unit-tested, but nothing in the browser ever called them, so opened_at
+      // would have stayed NULL forever and "SEC to you seeing it" could never have
+      // been measured. The whole feature exists to produce that number. The tests
+      // called markOpened directly, so they exercised the function and not the path.
+      stampFilingsSeen();
     } catch (e) {
       $("#top-note").textContent = "Update failed · showing last loaded data";
       if (!S) view.innerHTML = `<p class="pad">The hub could not load. Check your connection and <button type="button" class="linkish" id="retry">try again</button>.</p>`;
@@ -1646,6 +1964,14 @@
   view.addEventListener("click", async (e) => {
     const t = e.target.closest("button, a");
     if (!t) return;
+    if (t.hasAttribute("data-rules-edit") || t.hasAttribute("data-rules-cancel")) {
+      const form = $("#rules-form"), edit = $("[data-rules-edit]");
+      const open = t.hasAttribute("data-rules-edit");
+      if (!open) form.reset();
+      form.hidden = !open; edit.hidden = open; edit.setAttribute("aria-expanded", String(open));
+      if (open) { growNotes(); $("#r-max").focus(); }
+      return;
+    }
     if (t.dataset.discardJobDraft) {
       const form = t.closest("form");
       form.reset(); delete form.dataset.retryKey;
@@ -1864,6 +2190,7 @@
       return;
     }
     if (form.id === "rules-form") {
+      if (!String(data.change_note || "").trim()) data.change_note = "Updated on the rules page";
       button.disabled = true;
       return act(() => api("/api/rules", data), "Rules saved as a new version");
     }
@@ -1878,7 +2205,14 @@
     if (e.target.id === "job-status") { jobStatus = e.target.value; render(true); }
   });
 
+  function growNotes() {
+    const el = $("#r-notes");
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = Math.max(el.scrollHeight + 4, 160) + "px";
+  }
   view.addEventListener("input", (e) => {
+    if (e.target.matches("[data-autogrow]")) growNotes();
     if (e.target.matches("#composer textarea")) {
       e.target.style.height = "auto";
       e.target.style.height = Math.min(e.target.scrollHeight, window.innerHeight * 0.4) + "px";
@@ -1904,5 +2238,22 @@
     if (document.visibilityState === "visible") tickScanClock();
   }, 1000);
 
-  refresh(true);
+  // 15-second market data for the Now screen. Crossings follow ChatGPT #822:
+  // only two consecutive fresh trades on either side of the level count; after
+  // a first load, a gap or a stale tile we only say above or below.
+  async function pollTicks() {
+    if (document.visibilityState !== "visible" || tab !== "today") return;
+    // Closed or switched off: ask again every 5 minutes, not every 15 seconds.
+    if (TICKS && (TICKS.state === "closed" || TICKS.state === "no_key") && Date.now() - TICKS_AT < 300000) return;
+    let d;
+    try { d = await api("/api/ticks"); } catch { d = { state: "error", tiles: [], message: "Could not reach the hub for prices. None are shown rather than old ones." }; }
+    const now = Date.now();
+    markCrossings(d.tiles || [], TICK_HIST, !TICKS_AT || now - TICKS_AT > 45000);
+    TICKS = d; TICKS_AT = now;
+    const box = document.getElementById("now-ticks");
+    if (box) box.innerHTML = tickGrid();
+  }
+  setInterval(pollTicks, 15000);
+
+  refresh(true).then(pollTicks);
 })();
