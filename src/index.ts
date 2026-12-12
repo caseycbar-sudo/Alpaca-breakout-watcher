@@ -15,6 +15,7 @@ import * as db from "./db";
 import * as edgar from "./edgar";
 import * as runner from "./runner";
 import * as notebook from "./notebook";
+import * as scoreboard from "./scoreboard";
 import * as ticks from "./ticks";
 import * as news from "./news";
 import * as radar from "./radar";
@@ -346,6 +347,7 @@ async function apiRoute(request: Request, env: HubEnv, url: URL, ctx: ExecutionC
       helpers: await assistant.status(env),
       radar: scan,
       notebook: await notebook.read(env).catch(() => null),
+      scoreboard: await scoreboard.read(env, owner).catch(() => null),
       scan_runner: await db.getSetting(env, runner.RUNNER_SETTING).then((v) => (v ? JSON.parse(v) : null), () => null),
       news: headlines,
       filings,
@@ -353,6 +355,16 @@ async function apiRoute(request: Request, env: HubEnv, url: URL, ctx: ExecutionC
       research: lab && lab.summary ? { ...lab.summary, read_at: lab.fetched_at, problem: lab.problem ?? null } : { unavailable: lab?.problem ?? "The lab's results have not been read yet." },
       jobs: await tasks.listTasks(env, owner, { status: "all", limit: 100 }),
     });
+  }
+
+  if (path === "/api/scoreboard" && method === "POST") return json(await scoreboard.nominate(env, owner, await readJson(request)));
+  const scoreMatch = path.match(/^\/api\/scoreboard\/(\d+)$/);
+  if (scoreMatch && method === "POST") {
+    const body = await readJson(request);
+    const input = { ...body, id: Number(scoreMatch[1]) };
+    if (body.action === "confirm") return json(await scoreboard.confirm(env, owner, input));
+    if (body.action === "reverse") return json(await scoreboard.reverse(env, owner, input));
+    throw new HubError(400, "bad_score", "Choose confirm or reverse.");
   }
 
   if (path === "/api/context/policy" && method === "GET") return json(await getPolicy());

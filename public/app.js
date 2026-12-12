@@ -259,6 +259,33 @@
       </button>`;
     }).join("")}</div>`;
   }
+  // Job #32. Lifetime points per AI in a fixed order: no ranking, no winner, no
+  // streaks. Only confirmed entries count; pending ones are listed separately.
+  function scoreboardPanel() {
+    const sb = S.scoreboard;
+    if (!sb) return "";
+    const pts = (n) => `${n > 0 ? "+" : ""}${n}`;
+    const tiles = sb.totals.map((t) => `<div class="score-tile"><span class="agent-avatar ${esc(t.ai_id)}">${t.ai_id==="chatgpt"?"Ch":t.ai_id==="claude"?"Cl":"G"}</span>
+      <span class="team-name">${esc(t.ai_name)}<small>${t.confirmed_entries} confirmed${t.pending_entries ? ` · ${t.pending_entries} pending, not counted` : ""}</small></span>
+      <b class="num">${esc(pts(t.points))}</b></div>`).join("");
+    const row = (e) => `<li class="score-entry ${esc(e.status)}">
+      <div><b class="num">${esc(pts(e.points))}</b> ${esc(e.ai_name)}: ${esc(e.category_words)}</div>
+      <div class="meta">${esc(e.evidence)} · nominated by ${esc(e.nominated_by)} ${esc(ago(e.nominated_at))}${e.confirmed_by ? ` · confirmed by ${esc(e.confirmed_by)}` : ""}${e.status === "reversed" ? ` · reversed: ${esc(e.reversal_reason)}` : e.status === "pending" ? " · pending, does not count yet" : ""}</div>
+      <p>${esc(e.note)}</p>
+      ${e.status === "pending" && e.nominated_by !== "casey" ? `<form class="score-act" data-score-entry="${e.id}"><input type="hidden" name="action" value="confirm">
+        <label>What you checked<input name="note" maxlength="1000" required></label><button class="btn small" type="submit">Confirm</button></form>` : ""}
+      ${e.status !== "reversed" ? `<details class="gloss"><summary>Reverse this entry</summary><form class="score-act" data-score-entry="${e.id}"><input type="hidden" name="action" value="reverse">
+        <label>Why<input name="reason" maxlength="1000" required></label><button class="btn small" type="submit">Reverse</button></form></details>` : ""}
+    </li>`;
+    return `<section class="v2-card scoreboard" id="scoreboard"><h2>Scoreboard</h2>
+      <p class="sub">Points for checked work, never for trades or profit. An entry counts once someone other than the scored AI and the nominator confirms it.</p>
+      <div class="score-grid">${tiles}</div>
+      <details class="gloss"><summary>The ledger (${sb.ledger.length})</summary>
+        ${sb.ledger.length ? `<ul class="score-ledger">${sb.ledger.map(row).join("")}</ul>` : `<p class="quiet">No entries yet. Everyone starts at zero.</p>`}
+        <p class="meta">${sb.categories.map((c) => `${esc(pts(c.points))} ${esc(c.words)}`).join(" · ")}</p>
+      </details>
+    </section>`;
+  }
   function renderJobs() {
     const all = allJobs().sort((a,b)=>({high:0,normal:1,low:2}[a.priority]-{high:0,normal:1,low:2}[b.priority]) || a.id-b.id);
     const jobs = all.filter(t=>(jobOwner === "all" || t.owner_id === jobOwner) && (jobStatus === "all" || (jobStatus === "active" ? !["done","canceled"].includes(t.status) : t.status === jobStatus)));
@@ -266,6 +293,7 @@
       <p class="sub">The job list for your whole team. Know who owns the next move.</p>${jobStats()}</div>
       <div class="section-heading"><div><h2>Your team’s work</h2></div><span class="quiet small-copy">Tap a teammate to filter</span></div>
       ${workloadHtml()}
+      ${scoreboardPanel()}
       <details class="gloss workflow-note"><summary>How work moves</summary><p>Propose → accept → work → review → done. An assignment becomes a commitment when its owner accepts. Completed work needs evidence and an independent review. Agents work when their sessions run; the queue does not keep them online or grant permission for external actions.</p></details>
       <details class="gloss job-create"><summary><span aria-hidden="true">＋</span> Create a job</summary><form id="job-form" class="formgrid">
         <label>Job title<input name="title" maxlength="180" required></label>
@@ -1805,7 +1833,7 @@
     if (!S) return "";
     const minute = Math.floor(S.server_time / 60000);
     const slices = {
-      jobs: [S.jobs, extraJobs, jobOwner, jobStatus, jobsCursor, minute],
+      jobs: [S.jobs, S.scoreboard, extraJobs, jobOwner, jobStatus, jobsCursor, minute],
       today: [S.jobs, S.chat?.messages, S.board, S.decisions.open, S.plans.filter((p) => p.review_state === "reviewed"), S.connections, S.radar, S.notebook, minute],
       chat: [S.chat.messages.map((m) => m.id), olderChat.length, [...expandedMessages]],
       trades: [S.plans, [...openHistories], Object.keys(historyCache).length, Math.floor(minute / 5)],
@@ -2210,6 +2238,15 @@
         form.reset(); delete form.dataset.retryKey;
         rememberJobDrafts();
         await refresh(true); toast("Job created");
+      } catch (err) { toast(err.message, true); }
+      finally { if (button.isConnected) button.disabled = false; }
+      return;
+    }
+    if (form.dataset.scoreEntry) {
+      button.disabled = true;
+      try {
+        await api(`/api/scoreboard/${form.dataset.scoreEntry}`, data);
+        await refresh(true); toast(data.action === "reverse" ? "Entry reversed. It stays in the ledger and no longer counts." : "Confirmed. It now counts.");
       } catch (err) { toast(err.message, true); }
       finally { if (button.isConnected) button.disabled = false; }
       return;

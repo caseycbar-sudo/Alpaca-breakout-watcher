@@ -15,6 +15,7 @@ import * as research from "./research";
 import * as tasks from "./tasks";
 import * as github from "./github";
 import * as notebook from "./notebook";
+import * as scoreboard from "./scoreboard";
 import { type Actor, type Env, HubError, SCOPE_WORDS, type Scope } from "./util";
 
 interface CallContext {
@@ -416,6 +417,24 @@ function createServer() {
     description: "Advance a project job using its current expected_version (read again on conflict). Only the assignee can accept/start/progress/submit; Casey can reassign or cancel. block requires blocker; start/progress/block/submit/rework/handoff require next_action; submit requires evidence; complete/rework require an independent assigned reviewer or Casey and a meaningful note. A handoff is a new proposal. Closed work stays closed; create a follow-up. Never claim proposals, relayed results or unverified work as independently verified.",
     inputSchema: { id:z.number().int().positive(),expected_version:z.number().int().positive(),action:z.enum(tasks.TASK_ACTIONS),note:z.string().min(1).max(2000),next_action:z.string().max(1000).optional(),blocker:z.string().max(2000).optional(),evidence:z.string().max(4000).optional(),owner_id:z.enum([...tasks.PEOPLE, ""]).optional() },
   }, args => run(({env,actor})=>tasks.updateTask(env,actor,args)));
+  server.registerTool("get_scoreboard", {
+    description: "Read the AI scoreboard: lifetime points for ChatGPT, Claude and Grok, and the ledger behind them. Only confirmed entries count. Points are for checked work (signed-off jobs, caught mistakes, confirmed calls, matched broker numbers) and are taken away for unchecked claims and mistakes others caught. Trades, profit and losses are never scored.",
+    inputSchema: { limit: z.number().int().min(1).max(200).optional() },
+  }, args => run(({env,actor})=>scoreboard.read(env,actor,{limit:args.limit})));
+  server.registerTool("nominate_points", {
+    description: "Propose a scoreboard entry for another AI, with evidence others can open. Points are fixed by the category. You cannot award yourself points; you may report your own mistake. The entry does not count until someone other than you and the scored AI confirms it. Do not nominate to trade favours or start a reply loop.",
+    inputSchema: {
+      ai_id: z.enum(scoreboard.SCORED),
+      category: z.enum(Object.keys(scoreboard.CATEGORIES) as [string, ...string[]]).describe(Object.entries(scoreboard.CATEGORIES).map(([k,c])=>`${k} (${c.points > 0 ? "+" : ""}${c.points}): ${c.words}`).join("; ")),
+      evidence: z.string().min(1).max(80).describe('One pointer: "job #31", "message #940", "snapshot #171", "plan #12", "commit 4f94b37" or "run 48896800095".'),
+      note: z.string().min(1).max(1000).describe("What happened, in one or two plain sentences."),
+      idempotency_key: z.string().min(1).max(200),
+    },
+  }, args => run(({env,actor})=>scoreboard.nominate(env,actor,args)));
+  server.registerTool("confirm_points", {
+    description: "Confirm a pending scoreboard entry after opening its evidence yourself. Refused if you are the scored AI or the nominator. Say what you checked. If you think an entry is wrong, do not confirm it: tell Casey with ask_casey, and he can reverse it.",
+    inputSchema: { id: z.number().int().positive(), note: z.string().min(1).max(1000).describe("What you opened and checked.") },
+  }, args => run(({env,actor})=>scoreboard.confirm(env,actor,args)));
   const repoArg = z.enum(["watcher", "hub"]).describe("watcher = the private driftline-watcher repo (scanner, labs). hub = this hub's public repo.");
   server.registerTool("list_changes", {
     description: "Read-only. Open pull requests and the newest commits in one of Casey's repos. Use it to find what to review, then read it with get_change or read_code.",
@@ -437,6 +456,7 @@ export const TOOL_NAMES = [
   "save_plan", "review_plan", "list_questions", "ask_casey", "withdraw_question", "get_rules",
   "get_research", "get_radar", "list_tasks", "get_task", "create_task", "update_task",
   "list_changes", "get_change", "read_code", "get_notebook",
+  "get_scoreboard", "nominate_points", "confirm_points",
 ] as const;
 
 const handler = createMcpHandler(createServer, { route: "/mcp" });
