@@ -53,13 +53,15 @@ export function commands(action, target) {
   const d1 = (...rest) => ['wrangler', 'd1', 'execute', target.database, '--remote', ...rest];
   switch (action) {
     case 'seed': return [d1('--file', 'seeds/preview-synthetic.sql')];
+    // One row of counts. D1 refuses a UNION of more than five SELECTs, so the
+    // counts are subqueries rather than a UNION ALL list.
     case 'audit': return [d1('--command',
-      "SELECT 'messages' AS t, COUNT(*) AS n FROM messages UNION ALL SELECT 'snapshots', COUNT(*) FROM snapshots " +
-      "UNION ALL SELECT 'plans', COUNT(*) FROM plans UNION ALL SELECT 'tasks', COUNT(*) FROM tasks " +
-      "UNION ALL SELECT 'plans not TST', COUNT(*) FROM plans WHERE symbol NOT LIKE 'TST%' " +
-      "UNION ALL SELECT 'snapshots not synthetic', COUNT(*) FROM snapshots WHERE source NOT LIKE '%SYNTHETIC%' " +
-      "UNION ALL SELECT 'owner passphrase set', COUNT(*) FROM settings WHERE key = 'owner_passphrase' " +
-      "UNION ALL SELECT 'setup code waiting', COUNT(*) FROM settings WHERE key = 'setup_code_hash'")];
+      "SELECT (SELECT COUNT(*) FROM messages) AS messages, (SELECT COUNT(*) FROM snapshots) AS snapshots, " +
+      "(SELECT COUNT(*) FROM plans) AS plans, (SELECT COUNT(*) FROM tasks) AS tasks, " +
+      "(SELECT COUNT(*) FROM plans WHERE symbol NOT LIKE 'TST%') AS plans_not_tst, " +
+      "(SELECT COUNT(*) FROM snapshots WHERE source NOT LIKE '%SYNTHETIC%') AS snapshots_not_synthetic, " +
+      "(SELECT COUNT(*) FROM settings WHERE key = 'owner_passphrase') AS owner_passphrase_set, " +
+      "(SELECT COUNT(*) FROM settings WHERE key = 'setup_code_hash') AS setup_code_waiting")];
     case 'oauth-reset': return [['wrangler', 'kv', 'key', 'list', '--namespace-id', target.kvId, '--remote']];
     default: throw new Error(`Unknown action "${action}". Use seed, setup-code, audit or oauth-reset.`);
   }
