@@ -149,6 +149,16 @@ export function numOrNull(value: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+/** A moment as Unix milliseconds, from a number or a date string such as 2026-12-12T14:30:00Z. */
+export function timeOrNull(value: unknown): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  const text = String(value).trim();
+  if (/^\d+$/.test(text)) return Number(text);
+  const ms = Date.parse(text);
+  return Number.isFinite(ms) ? ms : null;
+}
+
 export function textOrNull(value: unknown, max = 4000): string | null {
   if (value === null || value === undefined) return null;
   const s = String(value).trim();
