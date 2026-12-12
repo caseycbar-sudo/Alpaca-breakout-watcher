@@ -1153,3 +1153,15 @@ body::before { content: ""; position: fixed; inset: 0 0 auto 0; height: 4px; bac
 .calendar-event p{margin:.18rem 0 0;font-size:.75rem;color:var(--t3)}
 [data-calendar-state="stale"],[data-calendar-state="partial"]{border-color:rgba(200,100,72,.45)}
 @media(max-width:560px){.calendar-event{grid-template-columns:1fr;gap:.2rem}}
+
+/* Job #32 scoreboard: fixed order, no ranking or winner styling. */
+.scoreboard .score-grid { display: grid; gap: 8px; margin: 10px 0; }
+.score-tile { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; }
+.score-tile b { font-size: 1.25rem; }
+.score-ledger { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 10px; }
+.score-entry { border-left: 3px solid var(--line); padding: 4px 0 4px 10px; }
+.score-entry.pending, .score-entry.reversed { opacity: .75; }
+.score-entry.reversed > div:first-child { text-decoration: line-through; }
+.score-entry p { margin: 4px 0; }
+.score-act { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-top: 6px; }
+.score-act label { flex: 1 1 200px; }
