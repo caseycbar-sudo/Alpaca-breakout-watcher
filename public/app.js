@@ -111,6 +111,29 @@
     $("#sheet-close").focus();
   }
   $("#sheet-close").addEventListener("click", () => ($("#sheet").hidden = true));
+  // Forms opened in the sheet live outside the main view, so they need their own listener.
+  $("#sheet-body").addEventListener("submit", async (e) => {
+    const form = e.target;
+    if (form.id !== "holding-form") return;
+    e.preventDefault();
+    const shown = form.querySelector(".form-error");
+    // Inline only: a toast here sat on top of the submit button on a phone.
+    const say = (text) => { shown.textContent = text; shown.hidden = false; shown.scrollIntoView({ block: "nearest" }); };
+    const result = holdingPayload(Object.fromEntries(new FormData(form)), Date.now());
+    if (result.error) return say(result.error);
+    const button = form.querySelector('button[type="submit"]');
+    button.disabled = true;
+    try {
+      await api(`/api/plans/${encodeURIComponent(form.dataset.plan)}/record-kind`, result.body);
+      $("#sheet").hidden = true;
+      toast("Recorded as something you already own");
+      await refresh(true);
+    } catch (err) {
+      say(err.message);
+    } finally {
+      if (button.isConnected) button.disabled = false;
+    }
+  });
   $("#sheet").addEventListener("click", (e) => {
     if (e.target.id === "sheet") $("#sheet").hidden = true;
   });
@@ -1264,6 +1287,40 @@
     }
   }
 
+  // Hub job #15. Recording a holding needs the broker facts behind it, and the
+  // server refuses one without them. The button used to send record_kind alone,
+  // so Casey's own correction always failed. It now opens this form, which asks
+  // for exactly what the server checks and says plainly what is missing.
+  function holdingFormHtml(p, nowMs) {
+    const local = new Date(nowMs - new Date(nowMs).getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    return `<form class="formgrid" id="holding-form" data-plan="${esc(p.id)}" novalidate>
+      <p class="sub">Record ${esc(p.symbol)} as something you already own. Copy the numbers from your broker; nothing here buys or sells.</p>
+      <label>Shares you hold<input name="quantity" type="number" inputmode="decimal" step="any" min="0" required></label>
+      <label>Average cost per share, in dollars<input name="average_cost" type="number" inputmode="decimal" step="any" min="0" required></label>
+      <label>When you read these numbers<input name="observed_at" type="datetime-local" value="${local}" required></label>
+      <label>Where you read them<input name="observed_source" maxlength="200" value="Robinhood app" required></label>
+      <p class="form-error" role="alert" hidden></p>
+      <button class="btn primary" type="submit">Record as already owned</button>
+    </form>`;
+  }
+
+  // The same checks the server makes (src/db.ts savePlan), so a mistake is named
+  // before anything is sent. The server still decides; this only explains.
+  function holdingPayload(data, nowMs) {
+    const num = (v) => (String(v ?? "").trim() === "" ? NaN : Number(v));
+    const quantity = num(data.quantity);
+    const average_cost = num(data.average_cost);
+    const observedMs = Date.parse(String(data.observed_at || ""));
+    const observed_source = String(data.observed_source || "").trim();
+    if (!(quantity > 0)) return { error: "Enter how many shares you hold. It has to be more than zero." };
+    if (!(average_cost >= 0)) return { error: "Enter the average cost per share from your broker." };
+    if (!Number.isFinite(observedMs)) return { error: "Enter when you read these numbers." };
+    if (observedMs > nowMs + 60000) return { error: "That time is in the future. Use when you actually looked." };
+    if (!observed_source) return { error: "Say where you read the numbers, for example Robinhood app." };
+    return { body: { record_kind: "existing_holding", quantity, average_cost,
+      observed_at: new Date(observedMs).toISOString(), observed_source } };
+  }
+
   function planHtml(p, ctx) {
     const at = ctx?.now ?? Date.now();
     const snap = ctx?.snapshot ?? null;
@@ -2068,6 +2125,11 @@
       }
       t.disabled = true;
       return act(() => api(`/api/plans/${encodeURIComponent(id)}/${t.dataset.planAct}`, {}), t.dataset.planAct === "approve" ? "Approved" : "Declined");
+    }
+    if (t.dataset.planKind === "existing_holding") {
+      // Filling in the form is the deliberate second step, so no two-tap arming here.
+      const p = (S.plans || []).find((x) => x.id === t.dataset.plan) || { id: t.dataset.plan, symbol: "this" };
+      return openSheet("I already own this", holdingFormHtml(p, Date.now()));
     }
     if (t.dataset.planKind) {
       // Same two-tap arming as approve and decline. This moves a red flag on and
