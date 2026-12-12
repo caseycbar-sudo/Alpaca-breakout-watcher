@@ -49,6 +49,15 @@ test('every wrangler command names only the test resources', () => {
   }
 });
 
+test('the audit stays inside D1\'s limit of five SELECTs per UNION', () => {
+  const sql = commands('audit', previewTarget(config)).flat().join(' ');
+  const unions = (sql.match(/\bUNION\b/gi) || []).length;
+  assert.ok(unions <= 4, `audit joins ${unions + 1} SELECTs with UNION; D1 allows 5`);
+  for (const col of ['plans_not_tst', 'snapshots_not_synthetic', 'owner_passphrase_set', 'setup_code_waiting']) {
+    assert.ok(sql.includes(col), col);
+  }
+});
+
 test('the setup code hash is what the hub compares against', () => {
   const { code, hash } = newSetupCode(Buffer.from('000102030405060708090a0b', 'hex'));
   assert.match(code, /^[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}$/);
