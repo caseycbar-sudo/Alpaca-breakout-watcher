@@ -1189,6 +1189,12 @@ body::before { content: ""; position: fixed; inset: 0 0 auto 0; height: 4px; bac
 .ai-badge { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; font-weight: 800; color: #04243d; background: #8fd3ff; }
 .ai-card[data-ai="claude"] .ai-badge { background: #f0a97a; }
 .ai-card[data-ai="chatgpt"] .ai-badge { background: #8ff0cb; }
+.ai-card[data-stale="yes"] { border-color: #e6b15a; }
+.ai-card[data-stale="yes"] .ai-age { color: #e6b15a; }
+.needs-you { margin: 0 0 12px; padding: 12px 14px; border-radius: 14px; border: 1px solid #e6c36a; background: #e6c36a18; }
+.needs-you h2 { margin: 0 0 6px; color: #e6c36a; font-size: 16px; }
+.needs-you p, .needs-you li { margin: 0; color: var(--t1, #f4f7fb); font-size: 14px; line-height: 1.45; }
+.needs-you ul { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
 .ai-age { font-size: 12px; color: var(--t3); }
 .talk { list-style: none; margin: 8px 0 12px; padding: 0; display: grid; gap: 7px; }
 .talk li { padding: 9px 11px; border-radius: 12px 12px 12px 4px; background: #0a2c4a; font-size: 13.5px; color: #cfe6f6; }
