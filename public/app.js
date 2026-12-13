@@ -716,21 +716,39 @@
     return t.length > n ? `${t.slice(0, n - 1)}…` : t;
   }
 
-  function teamRoom() {
-    const status = S.team_status || {};
-    const ais = (S.connections || []).filter((c) => c.agent_id);
-    const cards = ais.map((a) => {
-      const st = status[a.agent_id];
-      const ageS = (at) => (Number.isFinite(at) ? sinceWords(Math.max(0, Math.round(((S.server_time || Date.now()) - at) / 1000))) : null);
-      const doing = st?.doing ? `${st.doing}` : a.last_action ? `Last: ${a.last_action}` : "Nothing recorded yet";
-      const when = ageS(st?.at ?? a.last_seen);
-      return `<li class="ai-card" data-ai="${esc(a.agent_id)}">
-        <span class="ai-badge" aria-hidden="true">${esc((a.agent_name || "?").slice(0, 1))}</span>
-        <div><b>${esc(a.agent_name)}</b>${when ? ` <span class="ai-age">${esc(when)}</span>` : ""}<p>${esc(doing)}</p></div></li>`;
+  function teamCards() {
+    const known = [
+      { agent_id: "chatgpt", name: "ChatGPT" },
+      { agent_id: "claude", name: "Claude" },
+      { agent_id: "grok", name: "Grok" },
+    ];
+    const incoming = Array.isArray(S.team_status) ? S.team_status : [];
+    const byId = Object.fromEntries(incoming.filter((s) => s && s.agent_id).map((s) => [s.agent_id, s]));
+    return known.map((k) => ({ ...k, ...(byId[k.agent_id] || {}) })).map((st) => {
+      const when = Number.isFinite(st.at) ? sinceWords(Math.max(0, Math.round(((S.server_time || Date.now()) - st.at) / 1000))) : null;
+      const stale = st.stale === true;
+      const doing = st.doing ? st.doing : "Nothing recorded yet";
+      return `<li class="ai-card" data-ai="${esc(st.agent_id)}" data-stale="${stale ? "yes" : "no"}">
+        <span class="ai-badge" aria-hidden="true">${esc((st.name || "?").slice(0, 1))}</span>
+        <div><b>${esc(st.name || st.agent_id)}</b> <span class="ai-age">${when ? esc(when) : "no status yet"}${stale ? " · stale" : ""}</span><p>${esc(doing)}</p></div></li>`;
     }).join("");
+  }
+
+  function teamNeeds() {
+    const need = needsYou();
+    if (!need.total) {
+      return `<section class="needs-you" data-needs-you="empty"><h2>Needs you</h2><p>Nothing is waiting on you.</p></section>`;
+    }
+    const questions = (need.questions || []).map((q) => `<li>Question from ${esc(q.author_name || "an AI")}: ${esc(q.question || "Open question")}</li>`).join("");
+    const plans = (need.approvals || []).map((p) => `<li>Plan ${esc(p.symbol || "without a symbol")} is waiting for your approval.</li>`).join("");
+    return `<section class="needs-you" data-needs-you="waiting"><h2>Needs you</h2><ul>${questions}${plans}</ul></section>`;
+  }
+
+  function teamRoom() {
     const talk = (S.chat?.messages || []).filter((m) => m.author_kind !== "system").slice(-3);
     return `<section class="term-card"><div class="deck-row"><h2>Team room</h2></div>
-      ${cards ? `<ul class="ai-list">${cards}</ul>` : `<p class="quiet">No AI is connected yet.</p>`}
+      ${teamNeeds()}
+      <ul class="ai-list">${teamCards()}</ul>
       <h3 class="v2-sub">Talk</h3>
       <ul class="talk">${talk.map((m) => `<li><b>${esc(m.author_kind === "owner" ? "You" : m.author_name)}</b> ${esc(plainText(m.body, 160))}</li>`).join("")}</ul>
       <button type="button" class="v2-more" data-tab-link="chat">Open the chat</button>

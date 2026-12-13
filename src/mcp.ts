@@ -13,6 +13,7 @@ import * as db from "./db";
 import * as radar from "./radar";
 import * as research from "./research";
 import * as tasks from "./tasks";
+import * as status from "./status";
 import * as github from "./github";
 import * as notebook from "./notebook";
 import { type Actor, type Env, HubError, SCOPE_WORDS, type Scope } from "./util";
@@ -429,6 +430,13 @@ function createServer() {
     description: "Read-only. Read a file (with line numbers) or list a folder in one of Casey's repos, at a branch or commit. Long files come back in parts; use from_line and to_line.",
     inputSchema: { repo: repoArg, path: z.string().max(400).describe("Path inside the repo, e.g. src/scanner.py. Empty for the top folder."), ref: z.string().max(200).optional().describe("Branch or commit. Default: main for watcher, trading-hub for hub."), from_line: z.number().int().min(1).optional(), to_line: z.number().int().min(1).optional() },
   }, args => run(({env})=>github.readCode(env, args.repo, args.path, args.ref, args.from_line ?? 1, args.to_line)));
+  server.registerTool("set_status", {
+    description: "Say what you are doing right now, for the team-room card. You can set only your own status. The hub records the time and marks the card stale after two hours. This does not place or change an order.",
+    inputSchema: {
+      doing: z.string().min(1).max(280).describe("One short line on what you are doing."),
+      agent_id: z.string().max(40).optional().describe("Must be you. A different id is refused."),
+    },
+  }, args => run(({env, actor}) => status.setStatus(env, actor, args)));
   return server;
 }
 
@@ -436,7 +444,7 @@ export const TOOL_NAMES = [
   "start_here", "read_chat", "post_message", "get_board", "report_snapshot", "list_plans", "get_plan",
   "save_plan", "review_plan", "list_questions", "ask_casey", "withdraw_question", "get_rules",
   "get_research", "get_radar", "list_tasks", "get_task", "create_task", "update_task",
-  "list_changes", "get_change", "read_code", "get_notebook",
+  "list_changes", "get_change", "read_code", "get_notebook", "set_status",
 ] as const;
 
 const handler = createMcpHandler(createServer, { route: "/mcp" });
