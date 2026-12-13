@@ -2382,15 +2382,21 @@
   // refreshed at most every 5 minutes. Missing endpoint or a failure leaves the
   // chart on the prices seen since the page opened, and the note says which.
   const BARS = {};
+  // Bars to chart points. A bar whose close is missing, blank or not a number is
+  // dropped, never drawn as zero (ChatGPT #959): Number(null) and Number("") are 0.
+  function barPoints(bars) {
+    const price = (v) => (typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN);
+    return (Array.isArray(bars) ? bars : [])
+      .map((b) => ({ time: Math.floor(Date.parse(b?.t) / 1000), value: price(b?.c) }))
+      .filter((r) => Number.isFinite(r.time) && Number.isFinite(r.value) && r.value > 0);
+  }
   async function loadBars(symbol) {
     const have = BARS[symbol];
     if (have && Date.now() - have.at < 300000) return;
     BARS[symbol] = { at: Date.now(), rows: have?.rows || [], state: have?.state || "loading" };
     try {
       const d = await api(`/api/bars?symbol=${encodeURIComponent(symbol)}`);
-      const rows = (d && d.state === "ok" && Array.isArray(d.bars) ? d.bars : [])
-        .map((b) => ({ time: Math.floor(Date.parse(b.t) / 1000), value: Number(b.c) }))
-        .filter((r) => Number.isFinite(r.time) && Number.isFinite(r.value));
+      const rows = barPoints(d && d.state === "ok" ? d.bars : []);
       BARS[symbol] = { at: Date.now(), rows, state: rows.length ? "ok" : (d?.state || "empty"), feed: d?.feed };
     } catch {
       BARS[symbol] = { at: Date.now(), rows: [], state: "unavailable" };
@@ -2409,7 +2415,8 @@
       layout: { background: { color: "transparent" }, textColor: "#9cc3dd", fontFamily: "inherit" },
       grid: { vertLines: { color: "rgba(60,120,170,.18)" }, horzLines: { color: "rgba(60,120,170,.18)" } },
       rightPriceScale: { borderColor: "#23628f" },
-      timeScale: { borderColor: "#23628f", timeVisible: true, secondsVisible: false,
+      // rightOffset leaves room after the newest point so a "crossed" label there is not cut off.
+      timeScale: { borderColor: "#23628f", timeVisible: true, secondsVisible: false, rightOffset: 8,
         tickMarkFormatter: (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) },
       localization: { timeFormatter: (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) },
       crosshair: { mode: 0 },
