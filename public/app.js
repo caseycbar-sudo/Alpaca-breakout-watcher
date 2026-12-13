@@ -134,8 +134,17 @@
       if (button.isConnected) button.disabled = false;
     }
   });
-  $("#sheet").addEventListener("click", (e) => {
+  $("#sheet").addEventListener("click", async (e) => {
     if (e.target.id === "sheet") $("#sheet").hidden = true;
+    const button = e.target.closest("[data-confirm-close-signoffs]");
+    if (!button) return;
+    button.disabled = true; button.textContent = "Closing…";
+    const { ready } = closableSignoffs(S.jobs?.approved_in_chat || [], allJobs());
+    const { closed, failed } = await closeSignoffs(ready, api);
+    $("#sheet").hidden = true;
+    await refresh(true).catch(() => {});
+    if (!failed.length) toast(`Closed ${closed.length} ${closed.length === 1 ? "job" : "jobs"}`);
+    else toast(`Closed ${closed.length}. Not closed: ${failed.map((f) => `#${f.task_id} (${f.why})`).join("; ")}`, true);
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") $("#sheet").hidden = true;
@@ -205,11 +214,47 @@
   function allJobs() { return [...new Map([...extraJobs, ...(S.jobs?.tasks || [])].map(t=>[t.id,t])).values()]; }
   // Jobs a reviewer approved in chat but nobody marked done. Chat never moves a job.
   function chatSignoffs() { return new Map((S.jobs?.approved_in_chat || []).map((j) => [j.task_id, j])); }
+  // Which chat sign-offs Casey can close in one go. Casey can't review a job Casey owns,
+  // and the hub refuses to close a job with no evidence, so those stay for a manual look.
+  function closableSignoffs(signoffs, jobs) {
+    const byId = new Map(jobs.map((t) => [t.id, t]));
+    const ready = [], skipped = [];
+    for (const s of signoffs) {
+      const t = byId.get(s.task_id);
+      if (!t) skipped.push({ ...s, why: "isn't loaded on this page, so close it from its own card" });
+      else if (t.status !== "review") skipped.push({ ...s, why: "is no longer waiting for review" });
+      else if (t.owner_id === "casey") skipped.push({ ...s, why: "is your own job, so a different reviewer must close it" });
+      else if (!String(t.evidence || "").trim()) skipped.push({ ...s, why: "has no evidence saved yet" });
+      else ready.push({ ...s, version: t.version });
+    }
+    return { ready, skipped };
+  }
+  // Close each one as its own save, so one refusal never stops the rest.
+  async function closeSignoffs(ready, post) {
+    const closed = [], failed = [];
+    for (const s of ready) {
+      try {
+        await post(`/api/tasks/${s.task_id}`, { action: "complete", expected_version: Number(s.version), note: `Signed off by ${s.by} in chat #${s.message_id}. Closed with "Close all".` });
+        closed.push(s.task_id);
+      } catch (err) { failed.push({ task_id: s.task_id, why: err.message }); }
+    }
+    return { closed, failed };
+  }
+  function closeSignoffsSheet() {
+    const { ready, skipped } = closableSignoffs(S.jobs?.approved_in_chat || [], allJobs());
+    const row = (s, extra = "") => `<li><strong>#${esc(s.task_id)}</strong> ${esc(s.title)} <span class="quiet">· ${esc(s.by)}, chat #${esc(s.message_id)}${extra}</span></li>`;
+    openSheet("Close jobs approved in chat", `
+      ${ready.length ? `<p>These ${ready.length === 1 ? "job was" : `${ready.length} jobs were`} approved in chat by the reviewer. Closing marks ${ready.length === 1 ? "it" : "them"} done, with a note saying who approved ${ready.length === 1 ? "it" : "them"} and where.</p><ul class="signoff-list">${ready.map((s) => row(s)).join("")}</ul>` : `<p>None of these can be closed from here.</p>`}
+      ${skipped.length ? `<p class="quiet">Left open:</p><ul class="signoff-list">${skipped.map((s) => row(s, ` · ${s.why}`)).join("")}</ul>` : ""}
+      <p class="quiet">Read the chat message first if you're unsure. A closed job can't be reopened; a follow-up job would be needed.</p>
+      ${ready.length ? `<button type="button" class="btn primary" data-confirm-close-signoffs>Close ${ready.length} ${ready.length === 1 ? "job" : "jobs"}</button>` : ""}`);
+  }
   function jobStats() {
     const c = S.jobs?.counts || {};
     const signed = chatSignoffs().size;
+    const closable = signed ? closableSignoffs(S.jobs?.approved_in_chat || [], allJobs()).ready.length : 0;
     return `<div class="job-stats"><div><strong>${c.in_progress || 0}</strong>in progress</div><div><strong>${c.blocked || 0}</strong>blocked</div><div><strong>${c.review || 0}</strong>need review</div></div>
-      ${signed ? `<p class="banner job-signoff-note"><strong>${signed} of these ${signed === 1 ? "was" : "were"} already approved in chat</strong> but never marked done, so ${signed === 1 ? "it still counts" : "they still count"} here. Each is marked below: open “Update or hand off” and save to close it.</p>` : ""}`;
+      ${signed ? `<p class="banner job-signoff-note"><strong>${signed} of these ${signed === 1 ? "was" : "were"} already approved in chat</strong> but never marked done, so ${signed === 1 ? "it still counts" : "they still count"} here. Each is marked below.</p>${closable ? `<button type="button" class="btn primary job-signoff-close" data-close-signoffs>Close ${closable === signed ? "all " : ""}${closable} approved ${closable === 1 ? "job" : "jobs"}…</button>` : ""}` : ""}`;
   }
   function jobCard(t) {
     const actions = { handoff: "Propose a handoff", cancel: "Cancel task" };
@@ -2142,6 +2187,7 @@
       return;
     }
     if (t.dataset.deckJobStatus) { jobOwner = "all"; jobStatus = t.dataset.deckJobStatus; return go("jobs"); }
+    if (t.hasAttribute("data-close-signoffs")) return closeSignoffsSheet();
     if (t.dataset.jobHistory) {
       try {
         const result = await api(`/api/tasks/${t.dataset.jobHistory}`);
