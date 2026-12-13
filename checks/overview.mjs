@@ -24,6 +24,11 @@ export function render(overrides = {}) {
 
 // The swing lab moved to the Research tab, where research belongs, so these
 // states are checked on the card itself rather than through the Overview.
+// The lab figures moved from Home to Research. Render them on their own.
+export function renderFindings(overrides = {}) {
+  const state = { board: { exceptions: [], snapshot: null, rules: {} }, research: null, ...overrides };
+  return new Function('S','esc','count','money','zonedMs', `${functions}; return labFindings();`)(state, escape, (n,s,p) => `${n} ${n === 1 ? s : p}`, n => `$${n}`, zoned);
+}
 export function renderLab(overrides = {}) {
   const state = { board: { exceptions: [], snapshot: null, rules: {} }, research: null, ...overrides };
   return new Function('S','esc','sinceWords','zonedMs',
@@ -130,21 +135,19 @@ test('the stale-draft discard button still has its own click handler', () => {
     'discard must remove and persist the saved draft before re-rendering');
 });
 
-test('workspace radar distinguishes missing, closed, stale and timestamped zero-result scans', () => {
+test('the scanner tile distinguishes missing, closed, stale and timestamped zero-result scans', () => {
+  // This was the workspace deck's job. Home's tiles replaced the deck (Casey, Dec 13:
+  // "hard to find things"), so the same states are now pinned on the Now tile.
   const now = Date.parse('2026-11-23T16:00:00Z');
   const radar = { generated_at: '2026-11-23T15:58:00Z', candidate_count: 0, market: { is_open: true } };
-  assert.match(render({server_time:now}), /data-scan-state="missing"/);
+  assert.match(render({server_time:now}), /data-scan="missing"/);
+  assert.match(render({server_time:now}), /No scan has reached the hub/);
   const fresh = render({server_time:now,radar});
-  assert.match(fresh, /No names qualified/);
-  // Was /Scan 2 min ago/, the header's render-time age. That age is gone: it
-  // froze while the clock beside it counted on. The live element carries it now.
-  assert.match(fresh, /Last scan 2 min ago/);
-  assert.match(fresh, /data-scan-state="reported"/);
+  assert.match(fresh, /Scan finished: 0 matches/);
+  assert.match(fresh, /data-scan="zero"/);
   assert.match(render({server_time:now,radar:{...radar,market:{is_open:false}}}), /Market closed at last scan/);
-  assert.match(render({server_time:now,radar:{...radar,generated_at:'2026-11-23T14:00:00Z'}}), /data-scan-state="late"/);
-  const future = render({server_time:now,radar:{...radar,generated_at:'2026-11-24T15:58:00Z'}});
-  assert.match(future, /Scan time unavailable/);
-  assert.match(future, /data-scan-state="late"/);
+  assert.match(render({server_time:now,radar:{...radar,generated_at:'2026-11-23T14:00:00Z'}}), /data-scan="late"/);
+  assert.doesNotMatch(render({server_time:now,radar:{...radar,generated_at:'2026-11-24T15:58:00Z'}}), /data-scan="zero"/, 'a future scan time is not a fresh scan');
 });
 
 test('news distinguishes unavailable, stale, empty and fresh states without sentiment labels', () => {
@@ -232,16 +235,16 @@ test('the live clock never claims the prices are live', () => {
   assert.doesNotMatch(clockSrc, /render\(/, 'the scan clock must not trigger a render');
 });
 
-test('the account total sits above the workspace deck, not below it', () => {
+test('the account total sits near the top, and nothing hides behind one catch-all fold', () => {
   // activityDeck is gone: it duplicated the Chat and Team tabs in full and took
   // 1262px of a 3649px page. What remains is the order that matters.
   // Since the Now redesign (#817-#823) the deck lives in the folded "more" block,
   // which renders after the visible body. Either way the balance comes first.
   const body = appJsSource.slice(appJsSource.indexOf('<div class="v2 command-view">'));
-  const more = appJsSource.slice(appJsSource.indexOf('const more = `'), appJsSource.indexOf('<div class="v2 command-view">'));
-  const hero = body.indexOf('${hero}'), folded = body.indexOf('${more}');
-  assert.ok(hero > -1 && folded > hero, 'Casey should not scroll past a headline to reach his balance');
-  assert.ok(more.includes('${workspaceDeck()}'), 'the workspace deck is folded below, not above the balance');
+  const needs = body.indexOf('${needed}'), hero = body.indexOf('${hero}'), now = body.indexOf('${nowPanel()}');
+  assert.ok(needs > -1 && hero > needs, 'what needs Casey comes before his balance');
+  assert.ok(now > hero, 'Casey should not scroll past the scanner to reach his balance');
+  assert.doesNotMatch(body.slice(0, body.indexOf('</div>`;')), /workspaceDeck|const more/, 'no single catch-all fold hides the rest of the hub');
 });
 
 test('the Overview does not grow back into a page of signposts', () => {
@@ -253,15 +256,6 @@ test('the Overview does not grow back into a page of signposts', () => {
     appJsSource.indexOf('</div>`;', appJsSource.indexOf('<div class="v2 command-view">')));
   const sections = [...body.matchAll(/\$\{[a-zA-Z]/g)].length;
   assert.ok(sections <= 12, `the Overview renders ${sections} sections; it was unusable at 14`);
-});
-
-test('the radar card shows one age, and it is the live one', () => {
-  // It used to render a frozen "Scan N min ago" in the header while the clock
-  // below kept counting, so the same card disagreed with itself within seconds.
-  const card = appJsSource.slice(appJsSource.indexOf('function workspaceDeck()'), appJsSource.indexOf('function activityDeck()'));
-  assert.doesNotMatch(card, /MARKET RADAR · \$\{/, 'no render-time age in the radar header');
-  assert.doesNotMatch(card, /Scan \$\{age/, 'no frozen age string anywhere on the card');
-  assert.match(card, /data-scan-elapsed/, 'the age must come from the ticking element');
 });
 
 test('nothing rendered carries an inline style attribute, which the CSP drops', () => {
@@ -298,14 +292,14 @@ const labState = {
 };
 
 test('every segment of the lab figures is labelled, so colour never carries it alone', () => {
-  const html = render(labState);
+  const html = renderFindings(labState);
   for (const bit of ['11.4%', '55.8%', '32.6%', 'target hit', 'stopped out', '113 trades']) {
     assert.ok(html.includes(bit), `missing ${bit}`);
   }
 });
 
 test('the lab figures keep R and money side by side instead of picking the kind one', () => {
-  const html = render(labState);
+  const html = renderFindings(labState);
   assert.match(html, /Judged by R/);
   assert.match(html, /Judged by money/);
   assert.match(html, /−\$0\.19/, 'the money bars must show the loss');
@@ -314,15 +308,15 @@ test('the lab figures keep R and money side by side instead of picking the kind 
 });
 
 test('the lab card says what it rests on and never predicts', () => {
-  const html = render(labState);
+  const html = renderFindings(labState);
   assert.match(html, /2026-07-26/);
   assert.match(html, /not what any trade will do/);
   assert.match(html, /983|1,?\d{3}|989|\d+ trades/);
 });
 
 test('missing lab data renders nothing rather than an empty frame', () => {
-  assert.ok(!render({}).includes('What the lab found'));
-  assert.ok(!render({ research: { how_trades_ended: [], stop_sweep: [] } }).includes('What the lab found'));
+  assert.ok(!renderFindings({}).includes('What the lab found'));
+  assert.ok(!renderFindings({ research: { how_trades_ended: [], stop_sweep: [] } }).includes('What the lab found'));
 });
 
 test('no bar label is drawn outside its own chart box', () => {

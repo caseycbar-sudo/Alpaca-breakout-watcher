@@ -92,6 +92,14 @@ test('a snapshot that reported no positions at all is not treated as an empty ac
   assert.doesNotMatch(plan({ good_until: '2026-12-31', stop_price: 28 }, { now: MONDAY }), /data-plan-lapsed/);
 });
 
+test('a buy plan for something not bought yet is not out of date', () => {
+  // Every new idea is for a stock not held yet. It used to be filed as orphaned.
+  const html = plan({ good_until: '2026-12-31', entry_price: 10, target_price: 11, stop_price: 9.5 }, { now: MONDAY, snapshot: holding('SPY') });
+  assert.doesNotMatch(html, /data-plan-lapsed/);
+  const bought = plan({ good_until: '2026-12-31', entry_price: 10, stop_price: 9.5, order_state: 'filled' }, { now: MONDAY, snapshot: holding('SPY') });
+  assert.match(bought, /data-plan-lapsed="true"/, 'once bought and gone from the account, it is out of date');
+});
+
 test('a plan with no stop or target is not called orphaned', () => {
   // An idea with no position attached has nothing to be orphaned from.
   const html = plan({ good_until: '2026-12-31' }, { now: MONDAY, snapshot: holding('SPY') });

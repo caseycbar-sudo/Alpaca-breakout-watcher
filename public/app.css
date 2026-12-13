@@ -51,7 +51,7 @@ a { color: var(--tide); }
      positioned exactly --tabs-h above the bottom, ended up underneath it. The message
      box and Send button on the Chat tab were unreachable. measureTabs() in app.js now
      keeps --tabs-h honest even if this ever wraps again. */
-  display: grid; grid-template-columns: repeat(7, 1fr);
+  display: grid; grid-template-columns: repeat(5, 1fr);
   background: var(--ink); padding-bottom: env(safe-area-inset-bottom);
 }
 .tabs button {
@@ -1180,3 +1180,75 @@ details.fold > summary:focus-visible { outline: 2px solid #34d8f0; outline-offse
 .intel-desk > details.fold > summary { padding: 4px 0 8px; }
 .job-signoff-close { margin: 0 0 12px; width: 100%; }
 .signoff-list { margin: 0 0 12px; padding-left: 18px; display: grid; gap: 6px; }
+
+/* ---------------------------------------------------------------- v4: findable
+   Casey (Dec 13): "hard to find things". Five tabs, a More page that lists every
+   place, a Find box, one-line jobs and plans, and named folds on Home. */
+.top-right { display:flex; align-items:center; gap:10px; }
+.find-btn { white-space:nowrap; border:1px solid #2f6f93; background:#0f2a3e; color:#dff3fb; border-radius:999px; padding:7px 14px; font-size:14px; font-weight:650; cursor:pointer; }
+.find-btn span { font-size:16px; }
+.page-title { font-size:26px; font-weight:720; letter-spacing:-.02em; margin:0 0 6px; color:#eaf7fb; }
+.back-link { display:inline-block; margin:0 0 10px; padding:6px 0; border:0; background:none; color:#65ddcf; font-size:15px; font-weight:600; cursor:pointer; }
+.chips { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0; }
+.chip { border:1px solid #2a5670; background:#0e2536; color:#cfe6f2; border-radius:999px; padding:8px 13px; font-size:14px; cursor:pointer; }
+.chip b { margin-left:4px; color:#7ee3d2; }
+.chip.on { background:linear-gradient(160deg,#1f6fb8,#14967f); border-color:transparent; color:#fff; }
+.chip.on b { color:#fff; }
+.flash { animation: flash 1.6s ease-out; }
+@keyframes flash { 0% { box-shadow:0 0 0 3px #65ddcf; } 100% { box-shadow:0 0 0 3px transparent; } }
+
+/* Home: a tile for every part of the hub */
+.glance { display:grid; grid-template-columns:repeat(2,1fr); gap:10px; margin:14px 0; }
+.glance-tile { text-align:left; border:1px solid #1d4a63; background:linear-gradient(168deg,#113449,#0e2a3d); border-radius:16px; padding:12px 13px; color:#eaf7fb; cursor:pointer; display:flex; flex-direction:column; gap:3px; min-height:92px; }
+.glance-tile.hot { border-color:#33e0a1; }
+.glance-label { font-size:12.5px; color:#9dc2d4; font-weight:600; }
+.glance-label i { font-style:normal; margin-right:5px; }
+.glance-tile b { font-size:18px; font-weight:720; }
+.glance-tile small { font-size:12px; color:#9dc2d4; line-height:1.35; }
+.home-fold > summary { display:flex; justify-content:space-between; align-items:baseline; gap:10px; cursor:pointer; font-size:16px; font-weight:680; color:#eaf7fb; list-style:none; }
+.home-fold > summary::-webkit-details-marker { display:none; }
+.home-fold > summary::before { content:"▸"; margin-right:6px; color:#65ddcf; }
+.home-fold[open] > summary::before { content:"▾"; }
+.home-fold > summary span { flex:1; }
+.home-fold > summary small { font-size:12.5px; font-weight:500; color:#9dc2d4; }
+.home-fold[open] > summary { margin-bottom:10px; }
+.home-fold > .v2-card { border:0; background:none; padding:0; box-shadow:none; }
+
+/* More page and Find */
+.place-group { margin:18px 0 6px; }
+.place-group h2 { font-size:13px; text-transform:uppercase; letter-spacing:.08em; color:#9dc2d4; margin:0 0 6px; }
+.place { display:block; width:100%; text-align:left; border:0; border-bottom:1px solid #1d4a63; background:none; color:#eaf7fb; padding:12px 2px; cursor:pointer; }
+.place b { display:block; font-size:16px; font-weight:650; }
+.place small { display:block; font-size:13px; color:#9dc2d4; margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.find-input { width:100%; font-size:17px; padding:12px 14px; border-radius:12px; border:1px solid #2f6f93; background:#0b2232; color:#eaf7fb; margin:4px 0 8px; }
+.find-results { max-height:58vh; overflow:auto; }
+.find-kind { display:inline-block; font-size:11px; color:#7ee3d2; text-transform:uppercase; letter-spacing:.06em; margin-bottom:2px; }
+
+/* Jobs and plans as one-line rows */
+.section > h2.job-group, h2.job-group { display:flex; align-items:center; gap:8px; font-size:14px; text-transform:uppercase; letter-spacing:.07em; color:#9dc2d4; margin:20px 0 8px; font-family:inherit; font-weight:650; line-height:1.3; }
+.job-group span { background:#1d4a63; color:#eaf7fb; border-radius:999px; padding:1px 8px; font-size:12px; letter-spacing:0; }
+.job-rows { display:flex; flex-direction:column; gap:8px; }
+.job-row, .plan-row { border:1px solid #1d4a63; border-radius:14px; background:#0e2a3d; }
+.job-row > summary, .plan-row > summary { display:flex; align-items:flex-start; gap:10px; padding:12px 13px; cursor:pointer; list-style:none; }
+.job-row > summary::-webkit-details-marker, .plan-row > summary::-webkit-details-marker { display:none; }
+.job-row[open], .plan-row[open] { border-color:#2f6f93; }
+.job-row[open] > summary, .plan-row[open] > summary { border-bottom:1px solid #1d4a63; }
+.jr-dot { flex:none; width:10px; height:10px; border-radius:50%; margin-top:6px; background:#6b96ad; }
+.jr-dot.review { background:#ffc24d; } .jr-dot.blocked { background:#ff8f6b; } .jr-dot.in_progress { background:#3ee6b0; }
+.jr-dot.ready { background:#7cc2ff; } .jr-dot.proposed { background:#c4affd; } .jr-dot.done { background:#2a6a4c; }
+.jr-main, .pr-main { flex:1; min-width:0; }
+.jr-main b, .pr-main b { display:block; font-size:15.5px; font-weight:650; color:#eaf7fb; line-height:1.3; }
+.jr-id { color:#9dc2d4; font-weight:500; }
+.jr-main small, .pr-main small { display:block; font-size:12.5px; color:#9dc2d4; margin-top:3px; line-height:1.35; }
+.jr-main small .av { display:inline-grid; width:16px; height:16px; font-size:9px; margin-right:4px; vertical-align:-3px; }
+.jr-ready { color:#33e0a1; font-style:normal; font-weight:600; }
+.jr-high { color:#ffc24d; font-style:normal; }
+.job-row > .job-card, .plan-row > .plan { border:0; border-radius:0 0 14px 14px; margin:0; box-shadow:none; background:none; }
+.job-row > .job-card > h3 { display:none; }
+.pr-sym { flex:none; min-width:56px; font-weight:760; font-size:15px; color:#eaf7fb; background:#1d4a63; border-radius:8px; padding:3px 8px; text-align:center; }
+.plan-counts { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin:12px 0; }
+.plan-counts span { background:#0e2a3d; border:1px solid #1d4a63; border-radius:12px; padding:9px 6px; font-size:11.5px; color:#9dc2d4; text-align:center; }
+.plan-counts b { display:block; font-size:20px; color:#eaf7fb; }
+.plan-past { margin-top:18px; }
+.jump .chips { margin-bottom:0; }
+@media (min-width: 900px) { .glance { grid-template-columns:repeat(3,1fr); } }

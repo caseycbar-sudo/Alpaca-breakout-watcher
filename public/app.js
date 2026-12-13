@@ -10,7 +10,7 @@
 
   const $ = (sel, root = document) => root.querySelector(sel);
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-  const TABS = ["today", "jobs", "chat", "trades", "research", "rules", "ais"];
+  const TABS = ["today", "jobs", "chat", "trades", "more", "research", "rules", "ais"];
 
   let S = null; // latest state from the server
   let TICKS = null, TICKS_AT = 0; const TICK_HIST = {}; // 15-second market data, see pollTicks
@@ -136,6 +136,8 @@
   });
   $("#sheet").addEventListener("click", async (e) => {
     if (e.target.id === "sheet") $("#sheet").hidden = true;
+    const place = e.target.closest("[data-goto]");
+    if (place) return goTo(place.dataset.goto, place.dataset.anchor, place.dataset.fold);
     const button = e.target.closest("[data-confirm-close-signoffs]");
     if (!button) return;
     button.disabled = true; button.textContent = "Closing…";
@@ -250,11 +252,9 @@
       ${ready.length ? `<button type="button" class="btn primary" data-confirm-close-signoffs>Close ${ready.length} ${ready.length === 1 ? "job" : "jobs"}</button>` : ""}`);
   }
   function jobStats() {
-    const c = S.jobs?.counts || {};
     const signed = chatSignoffs().size;
     const closable = signed ? closableSignoffs(S.jobs?.approved_in_chat || [], allJobs()).ready.length : 0;
-    return `<div class="job-stats"><div><strong>${c.in_progress || 0}</strong>in progress</div><div><strong>${c.blocked || 0}</strong>blocked</div><div><strong>${c.review || 0}</strong>need review</div></div>
-      ${signed ? `<p class="banner job-signoff-note"><strong>${signed} of these ${signed === 1 ? "was" : "were"} already approved in chat</strong> but never marked done, so ${signed === 1 ? "it still counts" : "they still count"} here. Each is marked below.</p>${closable ? `<button type="button" class="btn primary job-signoff-close" data-close-signoffs>Close ${closable === signed ? "all " : ""}${closable} approved ${closable === 1 ? "job" : "jobs"}…</button>` : ""}` : ""}`;
+    return `${signed ? `<p class="banner job-signoff-note"><strong>${signed} ${signed === 1 ? "job was" : "jobs were"} already approved in chat</strong> but never marked done, so ${signed === 1 ? "it still waits" : "they still wait"} under Needs review.</p>${closable ? `<button type="button" class="btn primary job-signoff-close" data-close-signoffs>Close ${closable === signed ? "all " : ""}${closable} approved ${closable === 1 ? "job" : "jobs"}…</button>` : ""}` : ""}`;
   }
   function jobCard(t) {
     const actions = { handoff: "Propose a handoff", cancel: "Cancel task" };
@@ -337,16 +337,42 @@
       </details>
     </section>`;
   }
+  // Casey: "hard to find things". The job page opened on a slogan and three tall
+  // cards, so the eleventh job was eight screens down. Now each job is one line,
+  // grouped by where it stands, and opens in place. Filters are tappable chips.
+  const JOB_GROUPS = [["review", "Needs review"], ["blocked", "Blocked"], ["in_progress", "In progress"], ["ready", "Ready to start"], ["proposed", "Proposed, not accepted"], ["done", "Done"], ["canceled", "Canceled"]];
+  const openJobs = new Set();
+  function jobRow(t) {
+    const signoff = t.status === "review" && chatSignoffs().has(t.id);
+    const line = t.blocker ? `Blocked: ${t.blocker}` : t.next_action;
+    return `<details class="job-row" data-job-row="${t.id}"${openJobs.has(t.id) ? " open" : ""}>
+      <summary><span class="jr-dot ${esc(t.status)}" aria-hidden="true"></span>
+        <span class="jr-main"><b><span class="jr-id">#${t.id}</span> ${esc(t.title)}</b>
+        <small><i class="av av-${esc(t.owner_id || "casey")}" aria-hidden="true">${esc((people[t.owner_id] || "Casey").slice(0, 1))}</i>${esc(people[t.owner_id] || "Unassigned")}${signoff ? ` · <em class="jr-ready">approved in chat</em>` : ""}${t.priority === "high" ? ` · <em class="jr-high">high</em>` : ""} · ${esc(line.length > 90 ? line.slice(0, 88) + "…" : line)}</small></span>
+      </summary>
+      ${jobCard(t)}
+    </details>`;
+  }
   function renderJobs() {
     const all = allJobs().sort((a,b)=>({high:0,normal:1,low:2}[a.priority]-{high:0,normal:1,low:2}[b.priority]) || a.id-b.id);
     const jobs = all.filter(t=>(jobOwner === "all" || t.owner_id === jobOwner) && (jobStatus === "all" || (jobStatus === "active" ? !["done","canceled"].includes(t.status) : t.status === jobStatus)));
-    return `<section class="section jobs-section"><div class="job-hero"><h1>Good ideas.<br><em>Visible progress.</em></h1>
-      <p class="sub">The job list for your whole team. Know who owns the next move.</p>${jobStats()}</div>
-      <div class="section-heading"><div><h2>Your team’s work</h2></div><span class="quiet small-copy">Tap a teammate to filter</span></div>
-      ${workloadHtml()}
-      ${scoreboardPanel()}
-      <details class="gloss workflow-note"><summary>How work moves</summary><p>Propose → accept → work → review → done. An assignment becomes a commitment when its owner accepts. Completed work needs evidence and an independent review. Agents work when their sessions run; the queue does not keep them online or grant permission for external actions.</p></details>
-      <details class="gloss job-create"><summary><span aria-hidden="true">＋</span> Create a job</summary><form id="job-form" class="formgrid">
+    const c = S.jobs?.counts || {};
+    const open = (c.proposed || 0) + (c.ready || 0) + (c.in_progress || 0) + (c.blocked || 0) + (c.review || 0);
+    const chip = (key, label, n) => `<button type="button" class="chip${jobStatus === key ? " on" : ""}" data-deck-job-status="${key}" aria-pressed="${jobStatus === key}">${label}${n !== undefined ? ` <b>${n}</b>` : ""}</button>`;
+    const groups = JOB_GROUPS.map(([key, label]) => {
+      const rows = jobs.filter((t) => t.status === key);
+      return rows.length ? `<h2 class="job-group">${label} <span>${rows.length}</span></h2><div class="job-rows">${rows.map(jobRow).join("")}</div>` : "";
+    }).join("");
+    return `<section class="section jobs-section"><h1 class="page-title">Jobs</h1>
+      <div class="chips" role="group" aria-label="Show jobs">
+        ${chip("active", "Open", open)}${chip("review", "Needs review", c.review || 0)}${chip("in_progress", "In progress", c.in_progress || 0)}${chip("blocked", "Blocked", c.blocked || 0)}${chip("done", "Done", c.done || 0)}${chip("all", "All")}
+      </div>
+      <div class="job-toolbar"><label>Whose jobs<select id="job-owner">${options({all:"Everyone",...people}, jobOwner)}</select></label></div>
+      ${jobStats()}
+      ${groups || `<div class="empty">No jobs match this view.${S.jobs?.has_more ? " Load more jobs to include the rest of the queue." : ""}</div>`}
+      ${(jobsPaged ? jobsCursor : S.jobs?.next_after_id) ? `<button class="btn" id="load-jobs" type="button">Load more jobs</button>` : ""}
+      <p class="meta">Showing ${jobs.length} of ${all.length} loaded jobs. Tap a job to see it and update it. All changes stay in each job’s history.</p>
+      <details class="gloss job-create" id="job-create"><summary><span aria-hidden="true">＋</span> Create a job</summary><form id="job-form" class="formgrid">
         <label>Job title<input name="title" maxlength="180" required></label>
         <label>Project<input name="project" maxlength="120" value="Hub improvements" required></label>
         <label>What needs doing<textarea name="description" maxlength="4000" rows="3" required></textarea></label>
@@ -357,10 +383,10 @@
         <label>Dependency task numbers, separated by commas<input name="dependencies" inputmode="numeric" placeholder="For example: 1, 2"></label>
         <button class="btn primary" type="submit">Create job proposal</button>
       </form></details>
-      <div class="job-toolbar"><label>Owner<select id="job-owner">${options({all:"Everyone",...people}, jobOwner)}</select></label><label>Status<select id="job-status">${options({active:"Open work",all:"All statuses",...jobStates}, jobStatus)}</select></label></div>
-      <div class="jobs-grid">${jobs.length ? jobs.map(jobCard).join("") : `<div class="empty">No jobs match this view.${S.jobs?.has_more ? " Load more jobs to include the rest of the queue." : ""}</div>`}</div>
-      ${(jobsPaged ? jobsCursor : S.jobs?.next_after_id) ? `<button class="btn" id="load-jobs" type="button">Load more jobs</button>` : ""}
-      <p class="meta">Showing ${jobs.length} matching jobs from ${all.length} loaded records. All changes stay in each job’s history.</p>
+      <div class="section-heading" id="team-work"><div><h2>Your team’s work</h2></div><span class="quiet small-copy">Tap a teammate to see their jobs</span></div>
+      ${workloadHtml()}
+      ${scoreboardPanel()}
+      <details class="gloss workflow-note"><summary>How work moves</summary><p>Propose → accept → work → review → done. An assignment becomes a commitment when its owner accepts. Completed work needs evidence and an independent review. Agents work when their sessions run; the queue does not keep them online or grant permission for external actions.</p></details>
     </section>`;
   }
 
@@ -669,6 +695,13 @@
         <div><dt>Reached the hub</dt><dd>${esc(recWords)}</dd></div>
         <div><dt>Stocks checked</dt><dd>${scanned === null ? "not reported yet" : esc(String(scanned))}</dd></div>
       </dl>
+      <p class="deck-footnote scan-clock" data-scan-clock>
+        <span data-scan-elapsed>${esc(elapsedWords(clock))}</span>
+        <span class="scan-dot" aria-hidden="true"></span>
+        <span data-scan-next>${esc(countdownWords(clock))}</span>
+        <span class="scan-note">The clock is live. The prices are not: they change only when a scan lands.</span>
+      </p>
+      ${r.market?.is_open === false && state !== "late" ? `<p class="quiet">Market closed at last scan.</p>` : ""}
       ${state === "late" || state === "unknown" ? `<p class="quiet">The last result is shown below as dated context, not as now.</p>` : ""}</div>`;
   }
 
@@ -772,7 +805,7 @@
     const money2 = (n, dim) => (n === null || n === undefined
       ? `<b class="dim">not reported</b>` : `<b class="num${dim ? " dim" : ""}">${esc(money(n))}</b>`);
 
-    const hero = `<section class="v2-hero">
+    const hero = `<section class="v2-hero" id="v2-hero">
       <div class="cap">Account value</div>
       ${amount}
       ${age}
@@ -871,38 +904,59 @@
         </details>`
       : "";
 
-    // Order is a judgement about what Casey needs first on a phone. Stop flags,
-    // then anything waiting on him, then his money. The workspace deck is good
-    // and it is still an orientation panel: it was sitting above the account
-    // total, so the balance had six screens of scrolling in front of it.
-    const more = `<details class="v2-card ov-more"><summary>More from the hub: news, filings, team, rules</summary>
-      <div class="ov-more-body">
-      ${ticker()}
-      ${workspaceDeck()}
-      ${newsPanel}
-      ${macroPanel}
-      ${filingsPanel()}
-      ${held}
-      ${labFindings()}
-      ${rules}
-      ${driftline()}
-      </div></details>`;
-    // Plan #817-#823: needs-you first, then the Now screen and the notebook.
-    // Everything that used to fill this page is still here, folded below, so no
-    // state or warning disappears; it just stops crowding the first screen.
+    // Casey (Dec 13): "hard to find things". Everything the hub knows used to sit
+    // behind one fold called "More from the hub", so nobody could find it. Now the
+    // page answers in order: what needs you, a tile for every part of the hub,
+    // your money, the scanner, then news, the calendar and filings, each under
+    // its own name with a count, so it can be found without opening anything.
+    const fold = (id, title, note, body) => body
+      ? `<details class="v2-card home-fold" id="${id}"><summary><span>${title}</span>${note ? `<small>${note}</small>` : ""}</summary>${body}</details>` : "";
+    const newsCount = feed?.items?.length || 0;
+    const news = fold("home-news", "News touching your radar", !feed ? "unavailable" : feed.stale ? "may be old" : newsCount ? count(newsCount, "headline", "headlines") : "none", newsPanel);
+    const calendar = fold("home-calendar", "Economic calendar", S.calendar ? (S.calendar.stale ? "may be old" : count((S.calendar.events || []).length, "event", "events")) : "unavailable", macroPanel);
+    const filingsHtml = filingsPanel();
+    const filings = fold("home-filings", "SEC filings", S.filings ? count((S.filings.items || []).length, "filing", "filings") : "", filingsHtml);
+    const limits = fold("home-limits", "Your limits", `${r.slots_left} of ${r.max_positions} slots free`, rules);
     return `<div class="v2 command-view">
       <div class="ov-col">
       ${alert}
       ${needed}
       ${flagList}
+      ${glanceGrid()}
       ${hero}
-      ${notebookPanel(false)}
+      ${held}
+      ${limits}
       </div>
       <div class="ov-col">
       ${nowPanel()}
+      ${news}
+      ${calendar}
+      ${filings}
       </div>
-      ${more}
     </div>`;
+  }
+
+  // One tile per part of the hub, each with the number that matters and a tap
+  // to go there. This is the map Casey asked for: everything findable from Home.
+  function glanceGrid() {
+    const c = S.jobs?.counts || {};
+    const plans = S.plans || [];
+    const waiting = plans.filter((p) => p.review_state === "reviewed").length;
+    const toReview = plans.filter((p) => p.review_state === "draft").length;
+    const last = (S.chat?.messages || []).at(-1);
+    const nb = S.notebook;
+    const conn = (S.connections || []).filter((x) => x.last_seen);
+    const signed = (S.jobs?.approved_in_chat || []).length;
+    const tile = (tabName, icon, label, value, line, hot) => `<button type="button" class="glance-tile${hot ? " hot" : ""}" data-tab-link="${tabName}">
+      <span class="glance-label"><i aria-hidden="true">${icon}</i>${label}</span><b>${value}</b><small>${line}</small></button>`;
+    return `<section class="glance" aria-label="Everything in the hub">
+      ${tile("jobs", "▤", "Jobs", `${(c.review || 0)} to review`, `${c.in_progress || 0} in progress · ${c.blocked || 0} blocked${signed ? ` · ${signed} ready to close` : ""}`, signed || c.blocked)}
+      ${tile("trades", "↗", "Plans", waiting ? `${waiting} for you` : `${plans.length} total`, waiting ? "Reviewed and waiting for your OK" : toReview ? `${toReview} waiting for an AI review` : "Nothing waiting on you", waiting)}
+      ${tile("chat", "◌", "Chat", S.unread ? `${S.unread} new` : "Up to date", last ? `${esc(last.author_name)}, ${esc(ago(last.created_at))}` : "No messages yet", S.unread)}
+      ${tile("research", "◴", "Research", nb ? count(nb.experiments.length, "test", "tests") : "Lab", nb?.lessons?.length ? `${count(nb.lessons.length, "lesson", "lessons")} learned` : "What the lab found")}
+      ${tile("rules", "☷", "Rules", `Version ${esc(String(S.board.rules.version))}`, `${esc(money(S.board.rules.max_per_trade))} most per trade`)}
+      ${tile("ais", "◎", "Team", `${conn.length} of 3 AIs`, conn.length ? `Last seen ${esc(ago(Math.max(...conn.map((x) => x.last_seen))))}` : "None checked in")}
+    </section>`;
   }
 
   // Casey asked for the hub to have moving parts. The one thing here that can
@@ -997,76 +1051,7 @@
   }
 
   // A view of reported work, never an invented heartbeat or simulated market feed.
-  function workspaceDeck() {
-    const counts = S.jobs?.counts || {};
-    const v = S.radar;
-    const now = S.server_time;
-    const dated = typeof v?.generated_at === "string" && /[Tt ].*(?:[Zz]|[+-]\d{2}:?\d{2})$/.test(v.generated_at);
-    const scanAt = dated ? Date.parse(v.generated_at) : NaN;
-    const age = Number.isFinite(scanAt) && scanAt <= now ? Math.floor((now - scanAt) / 60000) : null;
-    // No frozen age anywhere on this card. It used to print one in the header
-    // at render time while the live clock below kept counting, so the same
-    // card showed "Scan 1 min ago" and "Last scan 3 min ago" two inches apart.
-    // One age, and it is the one that stays true. Found by looking at it.
-    const knownCount = Number.isInteger(v?.candidate_count) && v.candidate_count >= 0;
-    const recent = age !== null && age <= 15 && !v?.stale;
-    const closed = v?.market?.is_open === false;
-    const clock = scanClock(now, v?.generated_at, v?.market?.is_open);
-    // A stopped scanner outranks everything the last scan reported, including its
-    // own "market closed". Saturday's scan said closed, so on Monday this card read
-    // "Market closed at last scan" while the market was open and nothing was running.
-    const dead = clock.state === "late";
-    const phase = !v ? "Waiting for a scan"
-      : dead ? `Nothing for ${esc(longSince(clock.since))}`
-      : closed ? "Market closed at last scan"
-      : !recent ? "Scan needs a refresh"
-      : v.market?.is_open === true ? "Market open at last scan" : "Session not reported";
-    // dead and !recent are the same 30-minute threshold, so they share one state
-    // name. What changed is the wording, not the number of states.
-    const status = !v ? "missing" : dead || !recent ? "late" : closed ? "closed" : "reported";
-    const n = knownCount ? v.candidate_count : null;
-    const title = dead ? "No recent scan received"
-      : n === null ? "Radar awaiting data"
-      : n === 0 ? "No names qualified"
-      : `${n} ${n === 1 ? "name" : "names"} qualified`;
-    const detail = dead
-      ? `Nothing has been scanned for ${longSince(clock.since)}, so every number here is from then and none of it describes the market now.`
-      : n === 0 ? "The last scan found no setups that passed the filters."
-      : n === null ? "Open Research to check the scanner’s last report."
-      : "Open the scan to see the setups and headline timing.";
-    const lanes = [
-      ["ready", "Ready to build", "Work accepted by its owner", "blue"],
-      ["in_progress", "In progress", "Work reported as underway", "mint"],
-      ["review", "Independent review", "Evidence awaiting another pair of eyes", "amber"],
-      ["blocked", "Blocked", "A dependency needs attention", "coral"],
-    ];
-    // Measured at 390px, this panel was 994px and the team panel below it 1262px:
-    // together 62% of the whole Overview, sitting between Casey's account value
-    // and his research. Both were signposts to tabs that already hold the same
-    // thing in full, so he scrolled two screens of signposts to reach anything.
-    // Casey: "I can't find anything in it." Gone from here: the landing-page
-    // headline he had already asked twice to shrink, the orbit emblem, the synced
-    // stamp, and the per-lane descriptions. What stays is the part that is not a
-    // signpost: the radar, which says whether the scanner is running at all.
-    return `<section class="command-deck" aria-labelledby="deck-title">
-      <div class="deck-row">
-        <h2 id="deck-title">The workspace</h2>
-        <button type="button" class="deck-text-link" data-tab-link="jobs">All jobs</button>
-      </div>
-      <div class="deck-lanes tight" aria-label="Reported project work">${lanes.filter(([key]) => Number(counts[key] || 0) > 0).map(([key,label,,color]) => `<button type="button" class="deck-lane ${color}" data-deck-job-status="${key}"><span class="lane-count">${esc(counts[key] || 0)}</span><span class="lane-label">${label}</span></button>`).join("") || `<p class="sub">No jobs are open.</p>`}</div>
-      <p class="deck-footnote">${esc(counts.done || 0)} done. A job status says what was reported, not that anyone is working now.</p>
-      <button type="button" class="deck-radar" data-tab-link="research" data-scan-state="${status}">
-        <span class="radar-symbol" data-scan-ring="${esc(clock.state)}" aria-hidden="true"><i></i></span><span class="radar-copy"><span class="deck-eyebrow">MARKET RADAR</span><strong>${esc(title)}</strong><span>${esc(detail)}</span></span>
-        <span class="radar-state">${esc(phase)}<small>View research</small></span>
-      </button>
-      <p class="deck-footnote scan-clock" data-scan-clock>
-        <span data-scan-elapsed>${esc(elapsedWords(clock))}</span>
-        <span class="scan-dot" aria-hidden="true"></span>
-        <span data-scan-next>${esc(countdownWords(clock))}</span>
-        <span class="scan-note">The clock is live. The prices are not: they change only when a scan lands.</span>
-      </p>
-    </section>`;
-  }
+  // (The old workspace deck lived here; Home's tiles replaced it.)
 
   // Stamps the filings now on Casey's screen as seen, once each. Fire-and-forget:
   // a failed stamp costs one data point and must never interrupt the page.
@@ -1279,9 +1264,9 @@
 
   function messageHtml(m) {
     const kind = m.author_kind === "owner" ? "owner" : m.author_kind === "system" ? "system" : esc(m.author_id);
-    if (m.author_kind === "system") return `<div class="msg system" data-id="${m.id}"><div class="body md">${markdown(m.body)}</div></div>`;
+    if (m.author_kind === "system") return `<div class="msg system" id="msg-${m.id}" data-id="${m.id}"><div class="body md">${markdown(m.body)}</div></div>`;
     const long = m.body.length > 700 && !expandedMessages.has(m.id);
-    return `<div class="msg ${kind}" data-id="${m.id}">
+    return `<div class="msg ${kind}" id="msg-${m.id}" data-id="${m.id}">
       <div class="who"><b>${esc(m.author_kind === "owner" ? "You" : m.author_name)}</b><span>${esc(clock(m.created_at))}</span></div>
       <div class="body md${long ? " clipped" : ""}">${markdown(m.body)}</div>
       ${long ? `<button type="button" class="linkish more" data-expand="${m.id}">Show the whole message</button>` : ""}
@@ -1444,7 +1429,10 @@
     const held = Array.isArray(snapshot?.positions) ? snapshot.positions : null;
     // != null, not !== null: these arrive undefined as often as null, and a strict
     // check called every plan with no stop an orphan.
-    if (held && p.symbol && (p.stop_price != null || p.target_price != null)) {
+    // A buy idea that has not been bought yet is not supposed to be held. Calling
+    // it orphaned filed every new plan under "out of date" (found Dec 13).
+    const unboughtBuy = p.entry_price != null && p.order_state === "none" && p.record_kind !== "existing_holding";
+    if (held && p.symbol && !unboughtBuy && (p.stop_price != null || p.target_price != null)) {
       orphaned = !held.some((h) => String(h?.symbol || "").toUpperCase() === String(p.symbol).toUpperCase());
     }
     if (!expired && !orphaned) return null;
@@ -1461,10 +1449,49 @@
   }
 
   function renderTrades() {
-    return `<section class="section"><h2>Trade plans</h2>
-      <p class="sub">Every idea is written down here before anything is bought. A second AI ${term("review", "reviews")} it, then you ${term("approve", "approve")} or decline. Declined and unfilled plans stay, because they are part of the learning.</p>
-      ${S.plans.length ? S.plans.map((p) => planHtml(p, { now: S.server_time || Date.now(), snapshot: S.board?.snapshot })).join("") : `<div class="empty">No trade plans yet. When one of your AIs has an idea, it shows up here first, with the price to buy at, where to take profit, and where to get out.</div>`}
+    const now = S.server_time || Date.now(), snapshot = S.board?.snapshot;
+    const groups = { you: [], review: [], live: [], own: [], past: [] };
+    for (const p of S.plans) groups[planGroup(p, now, snapshot)].push(p);
+    const row = (p, open) => {
+      const lapsed = planLapsed(p, now, snapshot);
+      const nums = [["Buy", price(p.entry_price)], ["Sell", price(p.target_price)], ["Out", price(p.stop_price)]].filter(([, v]) => v !== "Not set").map(([k, v]) => `${k} ${v}`).join(" · ");
+      return `<details class="plan-row" data-plan-row="${esc(p.id)}"${open || openPlans.has(p.id) ? " open" : ""}>
+        <summary><span class="pr-sym">${esc(p.symbol)}</span><span class="pr-main"><b>${esc(planStage(p, lapsed))}</b><small>${esc(nums || "No prices set")}${p.size_dollars != null ? ` · ${esc(money(p.size_dollars))}` : ""} · by ${esc(p.author_name)}</small></span></summary>
+        ${planHtml(p, { now, snapshot })}
+      </details>`;
+    };
+    const part = (key, title, note, open) => groups[key].length
+      ? `<h2 class="job-group">${title} <span>${groups[key].length}</span></h2>${note ? `<p class="sub">${note}</p>` : ""}<div class="job-rows">${groups[key].map((p) => row(p, open)).join("")}</div>` : "";
+    const past = groups.past.length
+      ? `<details class="gloss plan-past"><summary>Finished, declined or out of date (${groups.past.length})</summary><div class="job-rows">${groups.past.map((p) => row(p, false)).join("")}</div></details>` : "";
+    return `<section class="section plans-section"><h1 class="page-title">Trade plans</h1>
+      <p class="sub">Every idea is written here before anything is bought. Another AI ${term("review", "reviews")} it, then you ${term("approve", "approve")} or decline. Tap a plan to see all of it.</p>
+      ${S.plans.length ? `<div class="plan-counts">
+          <span><b>${groups.you.length}</b>for you</span><span><b>${groups.review.length}</b>being reviewed</span><span><b>${groups.live.length}</b>approved or open</span><span><b>${groups.own.length}</b>you own</span></div>
+        ${part("you", "Waiting for your OK", "Reviewed by another AI. Approve or decline.", true)}
+        ${part("review", "Waiting for an AI review", "", false)}
+        ${part("live", "Approved or open", "", false)}
+        ${part("own", "Things you already own", "Recorded holdings, not orders placed here.", false)}
+        ${past}` : `<div class="empty">No trade plans yet. When one of your AIs has an idea, it shows up here first, with the price to buy at, where to take profit, and where to get out.</div>`}
     </section>`;
+  }
+  const openPlans = new Set();
+  // Which shelf a plan sits on. Out-of-date plans go with the finished ones so a
+  // lapsed plan never sits next to live ones looking like something to act on.
+  function planGroup(p, now, snapshot) {
+    if (["closed", "rejected", "expired", "canceled"].includes(p.order_state) || p.review_state === "declined" || planLapsed(p, now, snapshot)) return "past";
+    if (p.record_kind === "existing_holding") return "own";
+    if (p.review_state === "reviewed") return "you";
+    if (p.review_state === "authorized" || p.order_state !== "none") return "live";
+    return "review";
+  }
+  function planStage(p, lapsed) {
+    if (lapsed) return "Out of date";
+    if (p.record_kind === "existing_holding") return "Holding you own";
+    if (p.order_state === "closed") return p.result_dollars != null ? `Finished, ${money(p.result_dollars)}` : "Finished";
+    if (p.order_state === "filled") return "Bought";
+    if (p.order_state !== "none") return orderWords(p).split(".")[0];
+    return { draft: "Waiting for a review", objected: "Another AI objected", reviewed: "Waiting for your OK", authorized: "Approved, not bought yet", declined: "Declined" }[p.review_state] || p.review_state;
   }
 
   // ------------------------------------------------------------ rules
@@ -1522,12 +1549,12 @@
         <div class="rules-actions"><button class="btn primary" type="submit">Save as version ${r.version + 1}</button><button class="btn" type="button" data-rules-cancel>Cancel</button></div>
       </form>
     </section>
-    <section class="section"><h2>How the rules have changed</h2>
+    <section class="section" id="rules-history"><h2>How the rules have changed</h2>
       <ul class="history-list">${hist.map((h, i) => `<li><strong>Version ${h.version}</strong> <span class="quiet">${esc(clock(h.created_at))}</span>
         <ul class="change-list">${ruleChanges(h, hist[i + 1]).map((c) => `<li>${esc(c)}</li>`).join("")}</ul>
         ${h.change_note ? `<p class="quiet">Why: ${esc(h.change_note)}</p>` : ""}</li>`).join("")}</ul>
     </section>
-    <section class="section"><h2>Words used here</h2>
+    <section class="section" id="rules-words"><h2>Words used here</h2>
       ${Object.values(GLOSSARY).map(([title, text]) => `<details class="gloss"><summary>${esc(title)}</summary><p>${esc(text)}</p></details>`).join("")}
     </section>`;
   }
@@ -1551,7 +1578,7 @@
       <p class="sub">Your three AIs only look here about once an hour. These two helpers act the moment you send a message.</p>
       ${helpersHtml()}
     </section>
-    <section class="section"><h2>Connect an AI</h2>
+    <section class="section" id="connect-ai"><h2>Connect an AI</h2>
       <ol class="plain">
         <li>Copy the ${term("connector")} address below.</li>
         <li>In Claude, ChatGPT or Grok, open the settings for connectors and add a custom one. Paste the address.</li>
@@ -1563,7 +1590,7 @@
         <button type="button" class="btn" id="copy-address">Copy</button>
       </div>
     </section>
-    <section class="section"><h2>Your sign-in and your records</h2>
+    <section class="section" id="your-signin"><h2>Your sign-in and your records</h2>
       <details class="gloss"><summary>Change your passphrase</summary>
         <form id="pass-form" class="formgrid">
           <div><label for="p-cur">Current passphrase</label><input id="p-cur" name="current" type="password" autocomplete="current-password" required></div>
@@ -1818,9 +1845,21 @@
     </section>`;
   }
 
+  // A list of the Research sections at the top, so a section can be found
+  // without scrolling past the ones above it.
+  function researchContents() {
+    const titles = [...view.querySelectorAll("details.fold")].map((d) => d.dataset.fold);
+    if (!titles.length) return;
+    const nav = document.createElement("nav");
+    nav.className = "section jump";
+    nav.setAttribute("aria-label", "Research sections");
+    nav.innerHTML = `<h1 class="page-title">Research</h1><p class="sub">${titles.length} sections. Tap one to open it.</p><div class="chips">${titles.map((t) => `<button type="button" class="chip" data-goto="research" data-anchor="" data-fold="${esc(t)}">${esc(t.replace(/ — .*$/, "").replace(/:.*$/, ""))}</button>`).join("")}</div>`;
+    const back = view.querySelector(":scope > .back-link");
+    if (back) back.after(nav); else view.prepend(nav);
+  }
   function renderResearch() {
     const r = S.research;
-    const desk = notebookPanel(true) + (globalThis.HubResearchDesk?.render({...S, policy: researchPolicy}, researchSymbol, researchCategory) || "");
+    const desk = notebookPanel(true) + labFindings() + (globalThis.HubResearchDesk?.render({...S, policy: researchPolicy}, researchSymbol, researchCategory) || "");
     if (!r || r.unavailable) {
       return desk + radarPanel() + labCard() + `<section class="section"><h2>Your breakout lab</h2>
         <p class="sub">The hub reads the results your watcher publishes, so every trade idea here can be checked against your own history.</p>
@@ -1931,7 +1970,92 @@
     sessionStorage.setItem("researchOpen", JSON.stringify([...researchOpen]));
   }, true);
 
-  const RENDER = { jobs: renderJobs, today: renderToday, chat: renderChat, trades: renderTrades, research: renderResearch, rules: renderRules, ais: renderAis };
+  // ------------------------------------------------------------ more + find
+
+  // Every place in the hub, with where it lives. The More page lists these, Find
+  // searches them, and both jump straight to the spot, unfolding it on the way.
+  // anchor is an element id; fold is a Research section title (those fold by title).
+  const PLACES = [
+    { group: "Home", tab: "today", anchor: "", title: "Home", sub: "What needs you, and a tile for every part of the hub" },
+    { group: "Home", tab: "today", anchor: "now", title: "Scanner and prices", sub: "The last scan and 15-second prices" },
+    { group: "Home", tab: "today", anchor: "v2-hero", title: "Account value", sub: "Cash, today's change and free slots" },
+    { group: "Home", tab: "today", anchor: "home-limits", title: "Your limits", sub: "Slots, most per trade and the daily stop" },
+    { group: "Home", tab: "today", anchor: "home-news", title: "News", sub: "Headlines touching your radar" },
+    { group: "Home", tab: "today", anchor: "home-calendar", title: "Economic calendar", sub: "Scheduled reports that move markets" },
+    { group: "Home", tab: "today", anchor: "home-filings", title: "SEC filings", sub: "New filings for symbols you watch" },
+    { group: "Jobs", tab: "jobs", anchor: "", title: "All jobs", sub: "Who is doing what, and what needs review" },
+    { group: "Jobs", tab: "jobs", anchor: "job-create", title: "Create a job", sub: "Propose new work for an AI or yourself" },
+    { group: "Jobs", tab: "jobs", anchor: "team-work", title: "Team workload", sub: "Each AI's accepted and proposed jobs" },
+    { group: "Jobs", tab: "jobs", anchor: "scoreboard", title: "Scoreboard", sub: "Points for checked work, and entries to confirm" },
+    { group: "Plans", tab: "trades", anchor: "", title: "Trade plans", sub: "Ideas, reviews and your approvals" },
+    { group: "Chat", tab: "chat", anchor: "", title: "Chat", sub: "Talk with ChatGPT, Claude and Grok" },
+    { group: "Research", tab: "research", anchor: "notebook", title: "Lab notebook", sub: "Every idea tested and what it taught us" },
+    { group: "Research", tab: "research", anchor: "", title: "Research", sub: "Radar, the breakout lab and its findings" },
+    { group: "Research", tab: "research", anchor: "", fold: "Shorts and options — research only", title: "Shorts and options", sub: "Why they are outside your rules" },
+    { group: "Rules", tab: "rules", anchor: "", title: "Your rules", sub: "Your limits, and how to change them" },
+    { group: "Rules", tab: "rules", anchor: "rules-history", title: "How the rules changed", sub: "Every version and what it changed" },
+    { group: "Rules", tab: "rules", anchor: "rules-words", title: "Words used here", sub: "Plain meanings of trading words" },
+    { group: "Team", tab: "ais", anchor: "", title: "Connected AIs", sub: "Who has checked in, and when" },
+    { group: "Team", tab: "ais", anchor: "connect-ai", title: "Connect an AI", sub: "The address to give an AI" },
+    { group: "Team", tab: "ais", anchor: "your-signin", title: "Sign-in and passphrase", sub: "Change your passphrase" },
+  ];
+  const SUB_PAGES = { research: "Research", rules: "Rules", ais: "Team" };
+  const navTab = (t) => (t in SUB_PAGES ? "more" : t);
+  const placeButton = (pl) => `<button type="button" class="place" data-goto="${esc(pl.tab)}" data-anchor="${esc(pl.anchor || "")}" data-fold="${esc(pl.fold || "")}">
+      <b>${esc(pl.title)}</b><small>${esc(pl.sub)}</small></button>`;
+
+  function renderMore() {
+    const groups = [...new Set(PLACES.map((pl) => pl.group))];
+    return `<section class="section more-page"><h1 class="page-title">Everything in the hub</h1>
+      <p class="sub">Tap any line to go straight there. Or use <button type="button" class="linkish" data-find-open>Find</button> at the top to search jobs, plans and chat.</p>
+      ${groups.map((g) => `<div class="place-group"><h2>${esc(g)}</h2>${PLACES.filter((pl) => pl.group === g).map(placeButton).join("")}</div>`).join("")}
+    </section>`;
+  }
+
+  // Go to a tab, then to one spot on it, opening whatever folds hide it.
+  function goTo(tabName, anchor, foldTitle) {
+    if (foldTitle) { researchOpen.add(foldTitle); sessionStorage.setItem("researchOpen", JSON.stringify([...researchOpen])); }
+    if (tabName === "jobs" && anchor && anchor.startsWith("job-")) { jobStatus = "all"; openJobs.add(Number(anchor.slice(4))); }
+    $("#sheet").hidden = true;
+    go(tabName);
+    let el = anchor ? document.getElementById(anchor) : foldTitle ? view.querySelector(`details[data-fold="${CSS.escape(foldTitle)}"]`) : null;
+    if (!el) return;
+    for (let d = el; d; d = d.parentElement?.closest("details")) { if (d.tagName === "DETAILS") d.open = true; }
+    el.scrollIntoView({ block: "start" });
+    el.classList.add("flash");
+    setTimeout(() => el.classList.remove("flash"), 1600);
+  }
+
+  // Find: one box that searches places, jobs, plans, chat and lessons.
+  function findResults(q) {
+    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) return [];
+    const hit = (...texts) => { const t = texts.join(" ").toLowerCase(); return words.every((w) => t.includes(w)); };
+    const out = [];
+    for (const pl of PLACES) if (hit(pl.title, pl.sub, pl.group)) out.push({ kind: "Page", ...pl });
+    for (const t of allJobs()) if (hit(`#${t.id}`, String(t.id), t.title, t.project, people[t.owner_id] || "", t.next_action))
+      out.push({ kind: `Job · ${jobStates[t.status]}`, tab: "jobs", anchor: `job-${t.id}`, title: `#${t.id} ${t.title}`, sub: `${people[t.owner_id] || "Unassigned"} · ${t.next_action}` });
+    for (const p of S.plans || []) if (hit(p.symbol, p.id, p.what_we_see || "", p.author_name || ""))
+      out.push({ kind: "Plan", tab: "trades", anchor: `plan-${p.id}`, title: `${p.symbol} · plan ${p.id}`, sub: p.what_we_see || "" });
+    for (const m of allMessages().slice().reverse()) if (hit(m.body, m.author_name, `#${m.id}`))
+      out.push({ kind: "Chat", tab: "chat", anchor: `msg-${m.id}`, title: `${m.author_name}, #${m.id}`, sub: m.body.replace(/\s+/g, " ").slice(0, 120) });
+    for (const l of S.notebook?.lessons || []) if (hit(l.text || ""))
+      out.push({ kind: "Lesson", tab: "research", anchor: "notebook", title: "Lesson", sub: l.text });
+    return out.slice(0, 40);
+  }
+  function findList(q) {
+    const rows = findResults(q);
+    if (!q.trim()) return `<p class="quiet">Type a word, a job number like #22, a symbol or a name.</p>`;
+    if (!rows.length) return `<p class="quiet">Nothing matches “${esc(q)}”.</p>`;
+    return rows.map((r) => `<button type="button" class="place find-hit" data-goto="${esc(r.tab)}" data-anchor="${esc(r.anchor || "")}" data-fold="${esc(r.fold || "")}">
+      <span class="find-kind">${esc(r.kind)}</span><b>${esc(r.title)}</b><small>${esc(r.sub)}</small></button>`).join("");
+  }
+  function openFind() {
+    openSheet("Find", `<input type="search" id="find-q" class="find-input" placeholder="Search jobs, plans, chat, pages" autocomplete="off" aria-label="Search the hub"><div id="find-results" class="find-results">${findList("")}</div>`);
+    $("#find-q").focus();
+  }
+
+  const RENDER = { more: renderMore, jobs: renderJobs, today: renderToday, chat: renderChat, trades: renderTrades, research: renderResearch, rules: renderRules, ais: renderAis };
 
   function sliceKey() {
     if (!S) return "";
@@ -1943,6 +2067,7 @@
       trades: [S.plans, [...openHistories], Object.keys(historyCache).length, Math.floor(minute / 5)],
       research: [S.research, S.notebook, S.radar, S.board?.snapshot?.positions, researchSymbol, researchCategory, Math.floor(minute / 5)],
       rules: [S.rules],
+      more: [],
       ais: [S.connections, S.connector_address, S.helpers, Math.floor(minute / 5)],
     };
     return JSON.stringify(slices[tab]);
@@ -1959,7 +2084,7 @@
     set("badge-jobs", S ? ((S.jobs?.counts.blocked || 0) + (S.jobs?.counts.review || 0)) : 0);
     set("badge-chat", tab === "chat" ? 0 : S ? S.unread : 0);
     set("badge-trades", S ? S.plans.filter((p) => p.review_state === "reviewed").length : 0);
-    document.querySelectorAll(".tabs button").forEach((b) => (b.dataset.tab === tab ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
+    document.querySelectorAll(".tabs button").forEach((b) => (b.dataset.tab === navTab(tab) ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
     $("#top-note").textContent = S ? "Workspace synced · " + clock(S.server_time) : "Connecting…";
   }
 
@@ -2025,6 +2150,8 @@
       if (draft.retryKey) form.dataset.retryKey = draft.retryKey;
       const disclosure = form.closest("details");
       if (disclosure) disclosure.open = draft.open;
+      const row = form.closest(".job-row");
+      if (draft.open && row && row !== disclosure) row.open = true;
     }
   }
   window.addEventListener("pagehide", rememberJobDrafts);
@@ -2046,8 +2173,8 @@
     const costForm = tab === "research" ? $("#research-cost-form") : null;
     if (costForm) researchCostDraft = Object.fromEntries(new FormData(costForm));
     rememberJobDrafts();
-    view.innerHTML = RENDER[tab]();
-    if (tab === "research") foldResearch();
+    view.innerHTML = (["research", "rules", "ais"].includes(tab) ? `<button type="button" class="back-link" data-tab-link="more">‹ Everything in the hub</button>` : "") + RENDER[tab]();
+    if (tab === "research") { foldResearch(); researchContents(); }
     restoreJobDrafts();
     if (tab === "research" && researchCostDraft) {
       const form = $("#research-cost-form");
@@ -2146,6 +2273,18 @@
     }
   }
 
+  $("#find-open").addEventListener("click", openFind);
+  view.addEventListener("toggle", (e) => {
+    const plan = e.target.closest?.("[data-plan-row]");
+    if (plan && plan === e.target) { if (plan.open) openPlans.add(plan.dataset.planRow); else openPlans.delete(plan.dataset.planRow); return; }
+    const row = e.target.closest?.("[data-job-row]");
+    if (!row || row !== e.target) return;
+    const id = Number(row.dataset.jobRow);
+    if (row.open) openJobs.add(id); else openJobs.delete(id);
+  }, true);
+  $("#sheet-body").addEventListener("input", (e) => {
+    if (e.target.id === "find-q") $("#find-results").innerHTML = findList(e.target.value);
+  });
   document.querySelector(".tabs").addEventListener("click", (e) => {
     const b = e.target.closest("button[data-tab]");
     if (b) go(b.dataset.tab);
@@ -2154,6 +2293,8 @@
   view.addEventListener("click", async (e) => {
     const t = e.target.closest("button, a");
     if (!t) return;
+    if (t.dataset.goto) return goTo(t.dataset.goto, t.dataset.anchor, t.dataset.fold);
+    if (t.hasAttribute("data-find-open")) return openFind();
     if (t.hasAttribute("data-rules-edit") || t.hasAttribute("data-rules-cancel")) {
       const form = $("#rules-form"), edit = $("[data-rules-edit]");
       const open = t.hasAttribute("data-rules-edit");

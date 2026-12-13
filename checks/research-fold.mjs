@@ -9,7 +9,7 @@ const source = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8'
 const css = readFileSync(new URL('../public/app.css', import.meta.url), 'utf8');
 
 test('the research tab is folded every time it renders', () => {
-  assert.match(source, /view\.innerHTML = RENDER\[tab\]\(\);\s*\n\s*if \(tab === "research"\) foldResearch\(\);/);
+  assert.match(source, /view\.innerHTML = [^\n]*RENDER\[tab\]\(\);\s*\n\s*if \(tab === "research"\) \{ foldResearch\(\);/);
   assert.match(css, /details\.fold > summary/);
 });
 
