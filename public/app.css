@@ -1168,3 +1168,13 @@ body::before { content: ""; position: fixed; inset: 0 0 auto 0; height: 4px; bac
 .score-entry p { margin: 4px 0; }
 .score-act { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-top: 6px; }
 .score-act label { flex: 1 1 200px; }
+
+/* Research tab folds (foldResearch in app.js): each block opens from its heading. */
+details.fold > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 0; -webkit-tap-highlight-color: transparent; }
+details.fold > summary::-webkit-details-marker { display: none; }
+details.fold > summary > h2 { margin: 0; font-size: 23px; font-weight: 650; letter-spacing: -.04em; }
+details.fold > summary::after { content: ""; flex: none; width: 10px; height: 10px; border-right: 2px solid var(--t2, #91b0c3); border-bottom: 2px solid var(--t2, #91b0c3); transform: rotate(45deg); margin: 0 6px 6px 0; transition: transform .15s ease; }
+details.fold[open] > summary::after { transform: rotate(225deg); margin: 6px 6px 0 0; }
+details.fold[open] > summary { margin-bottom: 8px; }
+details.fold > summary:focus-visible { outline: 2px solid #34d8f0; outline-offset: 4px; border-radius: 6px; }
+.intel-desk > details.fold > summary { padding: 4px 0 8px; }

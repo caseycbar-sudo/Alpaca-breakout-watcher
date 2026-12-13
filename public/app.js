@@ -692,7 +692,7 @@
     const nb = S.notebook;
     if (!nb) return "";
     return `<section class="v2-card notebook" id="notebook"><div class="deck-row"><h2>Lab notebook</h2>
-      ${full ? "" : `<button type="button" class="v2-more" data-tab-link="research">Open the notebook</button>`}</div>
+      ${full ? "" : `<button type="button" class="v2-more" data-tab-link="research" data-open-fold="Lab notebook">Open the notebook</button>`}</div>
       <p class="sub">Every idea we test, where it got to, and what it taught us.</p>
       ${nb.experiments.length ? nb.experiments.map((e) => experimentCard(e, full)).join("") : `<p class="quiet">No experiments recorded yet.</p>`}
       ${full ? `<h3 class="v2-sub">All lessons</h3>${lessonList(nb.lessons)}` : ""}
@@ -1827,6 +1827,41 @@
       </section>`;
   }
 
+  // The Research tab ran to about 33 phone screens. Each block now folds under its
+  // heading; only the lab summary starts open. What Casey opens or closes is kept
+  // for this browser tab, so a refresh every few minutes does not undo it.
+  const RESEARCH_OPEN_DEFAULT = ["Your breakout lab"];
+  const researchOpen = new Set((() => {
+    try { const v = JSON.parse(sessionStorage.getItem("researchOpen")); return Array.isArray(v) ? v : RESEARCH_OPEN_DEFAULT; }
+    catch { return RESEARCH_OPEN_DEFAULT; }
+  })());
+  function foldResearch() {
+    for (const sec of [...view.children]) {
+      if (sec.tagName !== "SECTION" || sec.querySelector(":scope > details.fold")) continue;
+      let heading = sec.querySelector(":scope > h2") || sec.querySelector(":scope > .deck-row > h2");
+      let title = heading?.textContent.trim();
+      if (sec.classList.contains("intel-desk")) { heading = null; title = "Research desk: news, policy and why stocks move"; }
+      if (!title) continue;
+      const details = document.createElement("details");
+      details.className = "fold";
+      details.dataset.fold = title;
+      details.open = researchOpen.has(title);
+      const summary = document.createElement("summary");
+      const h2 = heading || Object.assign(document.createElement("h2"), { textContent: title });
+      const row = heading?.parentElement !== sec ? heading?.parentElement : null; // the notebook's deck row
+      summary.append(h2);
+      if (row && !row.textContent.trim()) row.remove();
+      details.append(summary, ...[...sec.childNodes]);
+      sec.append(details);
+    }
+  }
+  view.addEventListener("toggle", (e) => {
+    const d = e.target;
+    if (!(d instanceof HTMLDetailsElement) || !d.dataset.fold || tab !== "research") return;
+    if (d.open) researchOpen.add(d.dataset.fold); else researchOpen.delete(d.dataset.fold);
+    sessionStorage.setItem("researchOpen", JSON.stringify([...researchOpen]));
+  }, true);
+
   const RENDER = { jobs: renderJobs, today: renderToday, chat: renderChat, trades: renderTrades, research: renderResearch, rules: renderRules, ais: renderAis };
 
   function sliceKey() {
@@ -1943,6 +1978,7 @@
     if (costForm) researchCostDraft = Object.fromEntries(new FormData(costForm));
     rememberJobDrafts();
     view.innerHTML = RENDER[tab]();
+    if (tab === "research") foldResearch();
     restoreJobDrafts();
     if (tab === "research" && researchCostDraft) {
       const form = $("#research-cost-form");
@@ -2102,6 +2138,7 @@
       const [title, text] = GLOSSARY[t.dataset.term];
       return openSheet(title, `<p>${esc(text)}</p>`);
     }
+    if (t.dataset.openFold) { researchOpen.add(t.dataset.openFold); sessionStorage.setItem("researchOpen", JSON.stringify([...researchOpen])); }
     if (t.dataset.tabLink) return go(t.dataset.tabLink);
     if (t.id === "retry") return refresh(true);
     if (t.dataset.answer) {
