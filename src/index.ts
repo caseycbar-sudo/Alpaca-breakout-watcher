@@ -13,6 +13,7 @@ import * as calendar from "./calendar";
 import * as auth from "./auth";
 import * as db from "./db";
 import * as edgar from "./edgar";
+import * as disclosures from "./disclosures";
 import * as runner from "./runner";
 import * as notebook from "./notebook";
 import * as scoreboard from "./scoreboard";
@@ -318,7 +319,7 @@ async function apiRoute(request: Request, env: HubEnv, url: URL, ctx: ExecutionC
   }
 
   if (path === "/api/state" && method === "GET") {
-    const [board, chat, open, answered, plans, rules, links, seen, lab, scan, headlines, filings, macroCalendar] = await Promise.all([
+    const [board, chat, open, answered, plans, rules, links, seen, lab, scan, headlines, filings, macroCalendar, disclosed] = await Promise.all([
       db.buildBoard(env),
       db.readChat(env, owner, { limit: 40, mark_read: false }),
       db.listDecisions(env, owner, { status: "open" }),
@@ -332,7 +333,9 @@ async function apiRoute(request: Request, env: HubEnv, url: URL, ctx: ExecutionC
       news.current(env).catch(() => null),
       edgar.view(env).catch(() => null),
       calendar.current(env).catch(() => null),
+      disclosures.view(env).catch(() => null),
     ]);
+    if (disclosures.livePollAllowed(env)) ctx.waitUntil(disclosures.poll(env, Date.now()).then(() => undefined, () => undefined));
     return json({
       server_time: Date.now(),
       connector_address: `${url.origin}/mcp`,
@@ -351,6 +354,7 @@ async function apiRoute(request: Request, env: HubEnv, url: URL, ctx: ExecutionC
       scan_runner: await db.getSetting(env, runner.RUNNER_SETTING).then((v) => (v ? JSON.parse(v) : null), () => null),
       news: headlines,
       filings,
+      disclosures: disclosed,
       calendar: macroCalendar,
       research: lab && lab.summary ? { ...lab.summary, read_at: lab.fetched_at, problem: lab.problem ?? null } : { unavailable: lab?.problem ?? "The lab's results have not been read yet." },
       jobs: await tasks.listTasks(env, owner, { status: "all", limit: 100 }),
@@ -529,6 +533,7 @@ export default {
     const scoped = previewEnv(env);
     if (scoped.HUB_ENV === "preview") return; // a preview must never reach the network on a timer
     ctx.waitUntil(edgar.poll(scoped, Date.now()).then(() => undefined, () => undefined));
+    ctx.waitUntil(disclosures.poll(scoped, Date.now()).then(() => undefined, () => undefined));
     ctx.waitUntil(runner.maybeStartScan(scoped, Date.now()).then(() => undefined, () => undefined));
   },
 } satisfies ExportedHandler<HubEnv>;

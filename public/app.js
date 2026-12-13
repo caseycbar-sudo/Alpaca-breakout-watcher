@@ -916,6 +916,9 @@
     const calendar = fold("home-calendar", "Economic calendar", S.calendar ? (S.calendar.stale ? "may be old" : count((S.calendar.events || []).length, "event", "events")) : "unavailable", macroPanel);
     const filingsHtml = filingsPanel();
     const filings = fold("home-filings", "SEC filings", S.filings ? count((S.filings.items || []).length, "filing", "filings") : "", filingsHtml);
+    const disclosedHtml = disclosuresPanel();
+    const disclosedNote = !S.disclosures ? "unavailable" : S.disclosures.state === "filings" ? "weeks late" : S.disclosures.state === "empty" ? "none" : "unavailable";
+    const disclosed = fold("home-disclosures", "Disclosed trades", disclosedNote, disclosedHtml);
     const limits = fold("home-limits", "Your limits", `${r.slots_left} of ${r.max_positions} slots free`, rules);
     return `<div class="v2 command-view">
       <div class="ov-col">
@@ -931,6 +934,7 @@
       ${nowPanel()}
       ${news}
       ${calendar}
+      ${disclosed}
       ${filings}
       </div>
     </div>`;
@@ -1070,6 +1074,65 @@
       for (const f of S.filings.items) if (onScreen.includes(f.accession)) f.opened_at = Date.now();
     } catch { /* one lost measurement, not a broken page */ }
     finally { stamping = false; }
+  }
+
+  function daySpan(iso, now) {
+    const t = Date.parse(String(iso) + "T12:00:00Z");
+    if (!Number.isFinite(t)) return null;
+    return Math.round((now - t) / 86400000);
+  }
+
+  function agoDays(days) {
+    if (days === null) return "on an unknown date";
+    if (days <= 0) return "today";
+    if (days === 1) return "yesterday";
+    return days + " days ago";
+  }
+
+  // Who filed a trade, and how late the filing was. The delay is the sentence,
+  // not a footnote. No ranking and no suggestion to copy anyone.
+  function disclosuresPanel() {
+    const d = S.disclosures;
+    if (!d) {
+      return `<section class="v2-card disclosures" data-disclosures-state="unavailable"><h2>Disclosed trades</h2><p class="sub">Disclosed trades are unavailable. Nothing here means the list has not loaded, not that nobody traded.</p></section>`;
+    }
+    const now = S.server_time || Date.now();
+    const caveat = `<p class="sub">${esc(d.caveat || "")}</p>`;
+    let state = "";
+    if (d.state === "unavailable") {
+      state = `<p class="filing-problem"><b>Unavailable.</b> ${esc(d.error || "This copy does not load live disclosures.")}</p>`;
+    } else if (d.state === "never") {
+      state = `<p class="sub">This list has not been checked yet. That is unavailable, not a sign that nobody traded.</p>`;
+    } else if (d.state === "failed") {
+      state = `<p class="filing-problem"><b>The last check failed.</b> ${esc(d.error || "No reason was recorded.")}</p>`;
+    } else if (d.state === "empty" || !(d.items || []).length) {
+      state = `<p class="sub">The last check found no congressional stock filings to show. That is an empty list, not a quiet market.</p>`;
+    } else {
+      state = `<p class="sub">Checked ${esc(sinceWords(Math.max(0, Math.round((now - d.checked_at) / 1000))))}. Each row is one filed disclosure.</p>`;
+    }
+    const rows = (d.items || []).map((x) => {
+      const tradedAgo = agoDays(daySpan(x.traded_on, now));
+      const filedAgo = agoDays(daySpan(x.filed_on, now));
+      const tradedMs = Date.parse(x.traded_on + "T12:00:00Z");
+      const filedMs = Date.parse(x.filed_on + "T12:00:00Z");
+      const lag = Number.isFinite(tradedMs) && Number.isFinite(filedMs) ? Math.round((filedMs - tradedMs) / 86400000) : null;
+      const lagWords = lag === null ? "The gap between the trade and the filing was not recorded."
+        : lag <= 0 ? "Filed the same day as the trade."
+        : `Filed ${lag} ${lag === 1 ? "day" : "days"} after the trade.`;
+      const link = x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">Read the ${esc(x.chamber)} filing</a>` : `<span>No official filing link was stored.</span>`;
+      return `<li data-disclosure="${esc(x.id)}">
+        <div class="filing-top"><b>${esc(x.who)}</b><span>${esc(x.symbol)} · ${esc(x.side_words)}</span></div>
+        <p>Traded ${esc(tradedAgo)}, disclosed ${esc(filedAgo)}. ${esc(lagWords)}${x.amount ? ` Reported range ${esc(x.amount)}.` : ""}</p>
+        ${link}
+      </li>`;
+    }).join("");
+    const list = rows ? `<ul class="filing-list">${rows}</ul>` : "";
+    return `<section class="v2-card disclosures" data-disclosures-state="${esc(d.state || "unavailable")}">
+      <h2>Disclosed trades</h2>
+      ${caveat}
+      ${state}
+      ${list}
+    </section>`;
   }
 
   function filingsPanel() {
@@ -1982,6 +2045,7 @@
     { group: "Home", tab: "today", anchor: "home-limits", title: "Your limits", sub: "Slots, most per trade and the daily stop" },
     { group: "Home", tab: "today", anchor: "home-news", title: "News", sub: "Headlines touching your radar" },
     { group: "Home", tab: "today", anchor: "home-calendar", title: "Economic calendar", sub: "Scheduled reports that move markets" },
+    { group: "Home", tab: "today", anchor: "home-disclosures", title: "Disclosed trades", sub: "Congressional filings, and how many days late they are" },
     { group: "Home", tab: "today", anchor: "home-filings", title: "SEC filings", sub: "New filings for symbols you watch" },
     { group: "Jobs", tab: "jobs", anchor: "", title: "All jobs", sub: "Who is doing what, and what needs review" },
     { group: "Jobs", tab: "jobs", anchor: "job-create", title: "Create a job", sub: "Propose new work for an AI or yourself" },
