@@ -1750,6 +1750,23 @@
       </section>`;
   }
 
+  // Job #29 (spec Grok #488, scope from job #26). Context only: the rules allow
+  // stocks and ETFs, and the hub has no order path at all. Nothing here reads
+  // prices, buying power or margin, and nothing offers a next step to trade.
+  function shortsOptionsPanel() {
+    const allowed = S.rules?.current?.instruments;
+    return `<section class="section shorts-options" id="shorts-options"><h2>Shorts and options — research only</h2>
+      <p class="sub">Not an order, and not a way to place one.</p>
+      <p>Your rules allow <strong>${esc(allowed || "stocks and ETFs only")}</strong>. Short selling and options are outside them, so the hub does not research, size or track either one.</p>
+      <ul class="plain">
+        <li>The hub cannot place, change or cancel any order. That stays true for shorts and options.</li>
+        <li>It does not work out buying power or margin. Both depend on your broker account, and a wrong number here would be worse than none.</li>
+        <li>A short can lose more than the money put in, because a price has no ceiling. An option can expire worthless on a fixed date.</li>
+      </ul>
+      <p class="meta">Only you can change the rules, on the Rules tab. Until then, this panel is the whole of it.</p>
+    </section>`;
+  }
+
   function renderResearch() {
     const r = S.research;
     const desk = notebookPanel(true) + (globalThis.HubResearchDesk?.render({...S, policy: researchPolicy}, researchSymbol, researchCategory) || "");
@@ -1757,7 +1774,7 @@
       return desk + radarPanel() + labCard() + `<section class="section"><h2>Your breakout lab</h2>
         <p class="sub">The hub reads the results your watcher publishes, so every trade idea here can be checked against your own history.</p>
         <p class="banner">${esc(r?.unavailable || "Not read yet.")}</p>
-        <div class="actions"><button type="button" class="btn" id="lab-refresh">Try again</button></div></section>`;
+        <div class="actions"><button type="button" class="btn" id="lab-refresh">Try again</button></div></section>` + shortsOptionsPanel();
     }
     const age = r.age_days === null ? "" : r.age_days === 0 ? "today" : r.age_days === 1 ? "yesterday" : `${r.age_days} days ago`;
     return desk + radarPanel() + `<section class="section"><h2>Your breakout lab</h2>
@@ -1819,6 +1836,7 @@
       ${swingBlock(r.swing)}
       ${patternBlock("Patterns flagged as weak", "Selected using earlier samples. Read the unseen result separately; a label does not prove future performance.", r.stay_away_from)}
       ${patternBlock("Patterns selected for checking", "Looked promising in earlier samples. They may fail on unseen days; selection is not validation.", r.held_up)}
+      ${shortsOptionsPanel()}
       <section class="section"><h2>Read this before you lean on it</h2>
         <p class="meta">${esc(r.caveat)}</p>
         ${r.assumptions?.entry ? `<p class="meta">Entry: ${esc(r.assumptions.entry)}. Exit: ${esc(r.assumptions.exit || "not stated")}. Every fill pays a modeled ${r.assumptions.spread_pct}% spread and ${r.assumptions.slippage_pct}% slippage, aiming at ${r.assumptions.reward_to_risk} times the risk.</p>` : ""}
