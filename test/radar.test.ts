@@ -366,3 +366,46 @@ describe("quote ages on a cached scan", () => {
     await db.setSetting(base, "radar_latest", priorPosted ?? "");
   });
 });
+
+describe("a pull request's Preview (ChatGPT #953)", () => {
+  const preview = () => ({ ...base, DB: base.DB, HUB_ENV: "preview" }) as Env;
+
+  it("shows only the synthetic 81 checked / 0 matches scan, and never fetches the nightly copy", async () => {
+    // Real scans in the store must not leak into a preview.
+    await db.setSetting(base, "radar_latest", JSON.stringify({ stored_at: Date.now(), radar: radar.clean(SCAN, "posted by the watcher") }));
+    const realFetch = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls += 1;
+      throw new Error("a preview must not fetch");
+    }) as typeof fetch;
+    try {
+      const r = await radar.current(preview());
+      expect(calls).toBe(0);
+      expect(r).toMatchObject({ candidate_count: 0, candidates: [], arrived_via: "as synthetic preview test data" });
+      expect(r!.scan_coverage).toMatchObject({ symbols_evaluated: 81, symbols_qualified: 0 });
+      expect(r!.note).toMatch(/SYNTHETIC/);
+      expect(JSON.stringify(r)).not.toContain("ONFO");
+    } finally {
+      globalThis.fetch = realFetch;
+      await db.setSetting(base, "radar_latest", "");
+    }
+  });
+
+  it("with an empty test database it still shows the synthetic scan and fetches nothing", async () => {
+    const realFetch = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls += 1;
+      throw new Error("a preview must not fetch");
+    }) as typeof fetch;
+    try {
+      const r = await radar.current(preview());
+      expect(calls).toBe(0);
+      expect(r!.candidate_count).toBe(0);
+      expect(r!.received_at).toBe(Date.parse("2026-12-12T16:01:00Z"));
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+});

@@ -228,7 +228,7 @@ export interface Radar {
   quotes: ReturnType<typeof quote>[];
   research_log: { time: string | null; text: string | null }[];
   gates: { label: string | null; rule: string | null }[];
-  arrived_via: "posted by the watcher" | "published with the nightly lab run";
+  arrived_via: "posted by the watcher" | "published with the nightly lab run" | "as synthetic preview test data";
 }
 
 function gate(raw: unknown) {
@@ -339,13 +339,33 @@ const ageMinutes = (radar: Radar, now: number): number | null => {
   return Number.isFinite(ms) ? Math.max(0, Math.round((now - ms) / 60_000)) : null;
 };
 
+/**
+ * What a pull request's Preview shows instead of the real radar (ChatGPT #953).
+ * A preview reads no stored scan and never fetches the nightly copy: it shows this
+ * synthetic finished scan, the common "81 checked, 0 matches" case, and says so.
+ */
+export const PREVIEW_SCAN = {
+  generated_at: "2026-12-12T16:00:00Z",
+  market: { phase: "regular session", is_open: true },
+  system: { market_data: "SYNTHETIC test data", note: "SYNTHETIC TEST RADAR: 81 checked, 0 matches. Not a real scan." },
+  scan_coverage: {
+    symbols_discovered: 81, symbols_evaluated: 81, symbols_qualified: 0, symbols_rejected: 81,
+    rejection_reasons: [{ reason: "SYNTHETIC: no breakout above the level", count: 81 }],
+    market_filter: { passed: true, context: "SYNTHETIC" },
+  },
+  candidates: [],
+  gates: [{ label: "Price", rule: "SYNTHETIC" }],
+  research_log: [{ time: "11:00", headline: "SYNTHETIC: test radar for a preview" }],
+};
+const PREVIEW_RECEIVED_AT = Date.parse("2026-12-12T16:01:00Z");
+
 /** The most recent scan the hub has, from whichever route is newer, with its age. */
 export async function current(env: Env) {
   const now = Date.now();
-  const [posted, published] = await Promise.all([
-    Promise.resolve(parse(await db.getSetting(env, STORE_KEY))),
-    readPublished(env, now),
-  ]);
+  const preview = env.HUB_ENV === "preview";
+  const [posted, published] = preview
+    ? [null, { stored_at: PREVIEW_RECEIVED_AT, radar: clean(PREVIEW_SCAN, "as synthetic preview test data") } satisfies Stored]
+    : await Promise.all([Promise.resolve(parse(await db.getSetting(env, STORE_KEY))), readPublished(env, now)]);
   // Rank by when the watcher made the scan. A copy with no timestamp at all cannot
   // be called newer than one that has a real time on it, whenever the hub read it.
   const stamp = (s: Stored) => {
