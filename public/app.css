@@ -992,6 +992,7 @@ label { font-size:12px; color:#b0c4d5; }
 /* The EDGAR panel. The measurement leads, because the filings are evidence for
    it rather than the product: Casey needs to know how late he is before any of
    us spends more time trying to make him faster. */
+.disclosures h2 { margin-top: 0; }
 .filings .filing-clocks { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin:12px 0 4px; }
 .filing-clocks > div { padding:12px; border-radius:12px; background:#ffffff08; border:1px solid #ffffff10; }
 .filing-clocks span { display:block; font-size:12px; color:var(--t3); }
