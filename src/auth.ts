@@ -88,8 +88,11 @@ export async function setUp(env: Env, setupCode: string, passphrase: string): Pr
   await guardAttempts(env);
   const expected = await getSetting(env, "setup_code_hash");
   if (!expected) throw new HubError(409, "no_setup_code", "No setup code has been issued for this hub yet.");
-  const given = await sha256(setupCode.trim());
-  if (!safeEqual(given, expected)) {
+  // Codes from scripts/preview-db.mjs are lowercase, but the box tells phones to
+  // capitalise what is typed. Accept the code as typed or in lowercase.
+  const typed = setupCode.trim();
+  const matches = safeEqual(await sha256(typed), expected) || safeEqual(await sha256(typed.toLowerCase()), expected);
+  if (!matches) {
     await recordAttempt(env, false);
     throw new HubError(401, "wrong_code", "That setup code is not right. Check it and try again.");
   }
