@@ -1,5 +1,6 @@
 // A shared queue of project proposals and accepted work, never a trading engine.
 import { type Actor, type Env, HubError, requireScope } from './util';
+import { approvedInChat } from './signoffs';
 
 export const TASK_STATES = ['proposed','ready','in_progress','blocked','review','done','canceled'] as const;
 export const TASK_ACTIONS = ['accept','start','progress','block','submit','complete','rework','handoff','cancel'] as const;
@@ -60,7 +61,9 @@ export async function listTasks(env: Env, actor: Actor, opts: { owner_id?: strin
   const more = result.results.length > limit;
   const tasks = result.results.slice(0,limit).map(out);
   const counts = await env.DB.prepare('SELECT status,COUNT(*) AS count FROM tasks GROUP BY status').all<{status: string; count: number}>();
-  return { tasks, has_more: more, next_after_id: more ? tasks[tasks.length-1].id : null, counts: Object.fromEntries(counts.results.map(r=>[r.status,r.count])), execution: 'Agents work when their sessions run. Assigning a task neither wakes an agent nor authorizes external actions.' };
+  // Jobs still in review that their reviewer already approved in chat. A pointer, never a close.
+  const signedOff = await approvedInChat(env).catch(() => []);
+  return { tasks, has_more: more, next_after_id: more ? tasks[tasks.length-1].id : null, counts: Object.fromEntries(counts.results.map(r=>[r.status,r.count])), approved_in_chat: signedOff, execution: 'Agents work when their sessions run. Assigning a task neither wakes an agent nor authorizes external actions.' };
 }
 export async function createTask(env: Env, actor: Actor, input: Record<string,unknown>) {
   requireScope(actor,'hub:log');
