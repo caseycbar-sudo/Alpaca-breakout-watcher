@@ -99,6 +99,7 @@ function createServer() {
           notebook.lessonsForAgents(env).catch(() => []),
         ]);
         await db.touchAgent(env, actor, "checked in");
+        const jobs = await tasks.listTasks(env, actor, { limit: 100 });
         return {
           you: {
             name: actor.name,
@@ -111,8 +112,12 @@ function createServer() {
             items: lessons,
           },
           unread_chat_messages: unread,
-          project_jobs: await tasks.listTasks(env, actor, { limit: 100 }),
+          project_jobs: jobs,
           waiting_on_you: {
+            // A verdict in chat does not move a job. Close these with update_task.
+            jobs_you_approved_in_chat_but_left_open: jobs.approved_in_chat
+              .filter((j) => j.reviewer_id === actor.id)
+              .map((j) => ({ id: j.task_id, title: j.title, approved_in: `chat #${j.message_id}`, do: "update_task with action complete, citing that message" })),
             plans_to_review: plans.plans
               .filter((p) => p.review_state === "draft" && p.author_id !== actor.id)
               .map((p) => ({ id: p.id, symbol: p.symbol, by: p.author_name })),

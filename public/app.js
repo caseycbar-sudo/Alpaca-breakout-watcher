@@ -203,9 +203,13 @@
   const jobStates = { proposed: "Proposed", ready: "Ready", in_progress: "In progress", blocked: "Blocked", review: "Needs review", done: "Done", canceled: "Canceled" };
   function options(values, selected) { return Object.entries(values).map(([id,label]) => `<option value="${esc(id)}"${id === selected ? " selected" : ""}>${esc(label)}</option>`).join(""); }
   function allJobs() { return [...new Map([...extraJobs, ...(S.jobs?.tasks || [])].map(t=>[t.id,t])).values()]; }
+  // Jobs a reviewer approved in chat but nobody marked done. Chat never moves a job.
+  function chatSignoffs() { return new Map((S.jobs?.approved_in_chat || []).map((j) => [j.task_id, j])); }
   function jobStats() {
     const c = S.jobs?.counts || {};
-    return `<div class="job-stats"><div><strong>${c.in_progress || 0}</strong>in progress</div><div><strong>${c.blocked || 0}</strong>blocked</div><div><strong>${c.review || 0}</strong>need review</div></div>`;
+    const signed = chatSignoffs().size;
+    return `<div class="job-stats"><div><strong>${c.in_progress || 0}</strong>in progress</div><div><strong>${c.blocked || 0}</strong>blocked</div><div><strong>${c.review || 0}</strong>need review</div></div>
+      ${signed ? `<p class="banner job-signoff-note"><strong>${signed} of these ${signed === 1 ? "was" : "were"} already approved in chat</strong> but never marked done, so ${signed === 1 ? "it still counts" : "they still count"} here. Each is marked below: open “Update or hand off” and save to close it.</p>` : ""}`;
   }
   function jobCard(t) {
     const actions = { handoff: "Propose a handoff", cancel: "Cancel task" };
@@ -217,6 +221,7 @@
     }
     if (t.status === "review" && t.owner_id !== "casey") { actions.complete = "Review and mark done"; actions.rework = "Request changes"; }
     const closed = ["done","canceled"].includes(t.status);
+    const signoff = t.status === "review" ? chatSignoffs().get(t.id) : null;
     return `<article class="job-card" data-status="${esc(t.status)}" id="job-${t.id}">
       <div class="job-card-top"><span class="job-tag">#${t.id} · ${esc(t.project)}</span><span class="priority ${esc(t.priority)}">${esc(t.priority)}</span></div>
       <h3>${esc(t.title)}</h3>
@@ -226,6 +231,7 @@
         <span class="who quiet"><i class="av av-${esc(t.reviewer_id || "casey")}">${esc((people[t.reviewer_id] || "Casey").slice(0, 1))}</i>reviews</span>
       </div>
       <p class="job-copy job-next"><strong>Next:</strong> ${esc(t.next_action)}</p>
+      ${signoff ? `<p class="banner job-copy job-signoff" data-signoff="${t.id}"><strong>Approved in chat, not closed.</strong> ${esc(signoff.by)} approved this in chat #${esc(signoff.message_id)}, but chat does not close a job. Open “Update or hand off” below and save to mark it done.</p>` : ""}
       ${t.blocker ? `<p class="banner job-copy"><strong>Blocked:</strong> ${esc(t.blocker)}</p>` : ""}
       ${t.stale ? `<p class="meta">No update in over 24 hours. Check whether the owner can continue.</p>` : ""}
       <details class="job-detail"><summary>What this job is${t.dependencies.length ? ", what it depends on" : ""} and how it will be judged</summary>
@@ -237,7 +243,7 @@
       ${!closed ? `<details><summary>Update or hand off</summary>
         <form class="formgrid" data-job-update="${t.id}" data-version="${t.version}">
           <label>Action<select name="action">${options(actions, t.status === "review" && t.owner_id !== "casey" ? "complete" : t.status === "proposed" && (!t.owner_id || t.owner_id === "casey") ? "accept" : "handoff")}</select></label>
-          <label>Progress or review note<textarea name="note" maxlength="2000" required rows="2"></textarea></label>
+          <label>Progress or review note<textarea name="note" maxlength="2000" required rows="2">${signoff ? esc(`Signed off by ${signoff.by} in chat #${signoff.message_id}.`) : ""}</textarea></label>
           <label>Next action (needed except accepting, completing or canceling)<textarea name="next_action" maxlength="1000" rows="2"></textarea></label>
           <label>Blocker (when blocking)<textarea name="blocker" maxlength="2000" rows="2"></textarea></label>
           <label>Evidence (when submitting for review)<textarea name="evidence" maxlength="4000" rows="2" placeholder="Commit, test results, observed behavior, and any limits"></textarea></label>
