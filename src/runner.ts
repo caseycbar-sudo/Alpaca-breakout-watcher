@@ -5,9 +5,8 @@
 // to run the scan instead of waiting for GitHub to remember. Every outcome is
 // recorded, success or not, so a stopped runner shows up instead of going quiet.
 //
-// Cadence: every 10 minutes in the regular session, 9:30 to 16:00 Eastern on
-// weekdays. Ten, not five, because each run bills about a minute of the private
-// repo's Actions allowance and every five minutes would use nearly all of it.
+// Cadence: every 5 minutes in the regular session, 9:30 to 16:00 Eastern on
+// weekdays, as Casey approved in Hub message #884 on 2026-12-09.
 import type { Env } from "./util";
 import { setSetting } from "./db";
 
@@ -27,7 +26,7 @@ export function dueAt(nowMs: number): boolean {
   const { weekday, minutes } = easternClock(nowMs);
   if (weekday < 1 || weekday > 5) return false;
   if (minutes < 9 * 60 + 30 || minutes >= 16 * 60) return false;
-  return minutes % 10 < 5; // the timer fires every 5 minutes; act on every other tick
+  return true; // Cloudflare invokes this handler every 5 minutes; do not skip alternate ticks
 }
 
 export async function maybeStartScan(env: Env, nowMs: number, fetcher: typeof fetch = fetch): Promise<string> {

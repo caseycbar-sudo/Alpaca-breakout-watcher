@@ -10,7 +10,7 @@
 
   const $ = (sel, root = document) => root.querySelector(sel);
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-  const TABS = ["today", "jobs", "chat", "trades", "research", "rules", "ais"];
+  const TABS = ["today", "jobs", "chat", "trades", "more", "research", "rules", "ais"];
 
   let S = null; // latest state from the server
   let TICKS = null, TICKS_AT = 0; const TICK_HIST = {}; // 15-second market data, see pollTicks
@@ -111,8 +111,42 @@
     $("#sheet-close").focus();
   }
   $("#sheet-close").addEventListener("click", () => ($("#sheet").hidden = true));
-  $("#sheet").addEventListener("click", (e) => {
+  // Forms opened in the sheet live outside the main view, so they need their own listener.
+  $("#sheet-body").addEventListener("submit", async (e) => {
+    const form = e.target;
+    if (form.id !== "holding-form") return;
+    e.preventDefault();
+    const shown = form.querySelector(".form-error");
+    // Inline only: a toast here sat on top of the submit button on a phone.
+    const say = (text) => { shown.textContent = text; shown.hidden = false; shown.scrollIntoView({ block: "nearest" }); };
+    const result = holdingPayload(Object.fromEntries(new FormData(form)), Date.now());
+    if (result.error) return say(result.error);
+    const button = form.querySelector('button[type="submit"]');
+    button.disabled = true;
+    try {
+      await api(`/api/plans/${encodeURIComponent(form.dataset.plan)}/record-kind`, result.body);
+      $("#sheet").hidden = true;
+      toast("Recorded as something you already own");
+      await refresh(true);
+    } catch (err) {
+      say(err.message);
+    } finally {
+      if (button.isConnected) button.disabled = false;
+    }
+  });
+  $("#sheet").addEventListener("click", async (e) => {
     if (e.target.id === "sheet") $("#sheet").hidden = true;
+    const place = e.target.closest("[data-goto]");
+    if (place) return goTo(place.dataset.goto, place.dataset.anchor, place.dataset.fold);
+    const button = e.target.closest("[data-confirm-close-signoffs]");
+    if (!button) return;
+    button.disabled = true; button.textContent = "Closing…";
+    const { ready } = closableSignoffs(S.jobs?.approved_in_chat || [], allJobs());
+    const { closed, failed } = await closeSignoffs(ready, api);
+    $("#sheet").hidden = true;
+    await refresh(true).catch(() => {});
+    if (!failed.length) toast(`Closed ${closed.length} ${closed.length === 1 ? "job" : "jobs"}`);
+    else toast(`Closed ${closed.length}. Not closed: ${failed.map((f) => `#${f.task_id} (${f.why})`).join("; ")}`, true);
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") $("#sheet").hidden = true;
@@ -180,9 +214,47 @@
   const jobStates = { proposed: "Proposed", ready: "Ready", in_progress: "In progress", blocked: "Blocked", review: "Needs review", done: "Done", canceled: "Canceled" };
   function options(values, selected) { return Object.entries(values).map(([id,label]) => `<option value="${esc(id)}"${id === selected ? " selected" : ""}>${esc(label)}</option>`).join(""); }
   function allJobs() { return [...new Map([...extraJobs, ...(S.jobs?.tasks || [])].map(t=>[t.id,t])).values()]; }
+  // Jobs a reviewer approved in chat but nobody marked done. Chat never moves a job.
+  function chatSignoffs() { return new Map((S.jobs?.approved_in_chat || []).map((j) => [j.task_id, j])); }
+  // Which chat sign-offs Casey can close in one go. Casey can't review a job Casey owns,
+  // and the hub refuses to close a job with no evidence, so those stay for a manual look.
+  function closableSignoffs(signoffs, jobs) {
+    const byId = new Map(jobs.map((t) => [t.id, t]));
+    const ready = [], skipped = [];
+    for (const s of signoffs) {
+      const t = byId.get(s.task_id);
+      if (!t) skipped.push({ ...s, why: "isn't loaded on this page, so close it from its own card" });
+      else if (t.status !== "review") skipped.push({ ...s, why: "is no longer waiting for review" });
+      else if (t.owner_id === "casey") skipped.push({ ...s, why: "is your own job, so a different reviewer must close it" });
+      else if (!String(t.evidence || "").trim()) skipped.push({ ...s, why: "has no evidence saved yet" });
+      else ready.push({ ...s, version: t.version });
+    }
+    return { ready, skipped };
+  }
+  // Close each one as its own save, so one refusal never stops the rest.
+  async function closeSignoffs(ready, post) {
+    const closed = [], failed = [];
+    for (const s of ready) {
+      try {
+        await post(`/api/tasks/${s.task_id}`, { action: "complete", expected_version: Number(s.version), note: `Signed off by ${s.by} in chat #${s.message_id}. Closed with "Close all".` });
+        closed.push(s.task_id);
+      } catch (err) { failed.push({ task_id: s.task_id, why: err.message }); }
+    }
+    return { closed, failed };
+  }
+  function closeSignoffsSheet() {
+    const { ready, skipped } = closableSignoffs(S.jobs?.approved_in_chat || [], allJobs());
+    const row = (s, extra = "") => `<li><strong>#${esc(s.task_id)}</strong> ${esc(s.title)} <span class="quiet">· ${esc(s.by)}, chat #${esc(s.message_id)}${extra}</span></li>`;
+    openSheet("Close jobs approved in chat", `
+      ${ready.length ? `<p>These ${ready.length === 1 ? "job was" : `${ready.length} jobs were`} approved in chat by the reviewer. Closing marks ${ready.length === 1 ? "it" : "them"} done, with a note saying who approved ${ready.length === 1 ? "it" : "them"} and where.</p><ul class="signoff-list">${ready.map((s) => row(s)).join("")}</ul>` : `<p>None of these can be closed from here.</p>`}
+      ${skipped.length ? `<p class="quiet">Left open:</p><ul class="signoff-list">${skipped.map((s) => row(s, ` · ${s.why}`)).join("")}</ul>` : ""}
+      <p class="quiet">Read the chat message first if you're unsure. A closed job can't be reopened; a follow-up job would be needed.</p>
+      ${ready.length ? `<button type="button" class="btn primary" data-confirm-close-signoffs>Close ${ready.length} ${ready.length === 1 ? "job" : "jobs"}</button>` : ""}`);
+  }
   function jobStats() {
-    const c = S.jobs?.counts || {};
-    return `<div class="job-stats"><div><strong>${c.in_progress || 0}</strong>in progress</div><div><strong>${c.blocked || 0}</strong>blocked</div><div><strong>${c.review || 0}</strong>need review</div></div>`;
+    const signed = chatSignoffs().size;
+    const closable = signed ? closableSignoffs(S.jobs?.approved_in_chat || [], allJobs()).ready.length : 0;
+    return `${signed ? `<p class="banner job-signoff-note"><strong>${signed} ${signed === 1 ? "job was" : "jobs were"} already approved in chat</strong> but never marked done, so ${signed === 1 ? "it still waits" : "they still wait"} under Needs review.</p>${closable ? `<button type="button" class="btn primary job-signoff-close" data-close-signoffs>Close ${closable === signed ? "all " : ""}${closable} approved ${closable === 1 ? "job" : "jobs"}…</button>` : ""}` : ""}`;
   }
   function jobCard(t) {
     const actions = { handoff: "Propose a handoff", cancel: "Cancel task" };
@@ -194,6 +266,7 @@
     }
     if (t.status === "review" && t.owner_id !== "casey") { actions.complete = "Review and mark done"; actions.rework = "Request changes"; }
     const closed = ["done","canceled"].includes(t.status);
+    const signoff = t.status === "review" ? chatSignoffs().get(t.id) : null;
     return `<article class="job-card" data-status="${esc(t.status)}" id="job-${t.id}">
       <div class="job-card-top"><span class="job-tag">#${t.id} · ${esc(t.project)}</span><span class="priority ${esc(t.priority)}">${esc(t.priority)}</span></div>
       <h3>${esc(t.title)}</h3>
@@ -203,6 +276,7 @@
         <span class="who quiet"><i class="av av-${esc(t.reviewer_id || "casey")}">${esc((people[t.reviewer_id] || "Casey").slice(0, 1))}</i>reviews</span>
       </div>
       <p class="job-copy job-next"><strong>Next:</strong> ${esc(t.next_action)}</p>
+      ${signoff ? `<p class="banner job-copy job-signoff" data-signoff="${t.id}"><strong>Approved in chat, not closed.</strong> ${esc(signoff.by)} approved this in chat #${esc(signoff.message_id)}, but chat does not close a job. Open “Update or hand off” below and save to mark it done.</p>` : ""}
       ${t.blocker ? `<p class="banner job-copy"><strong>Blocked:</strong> ${esc(t.blocker)}</p>` : ""}
       ${t.stale ? `<p class="meta">No update in over 24 hours. Check whether the owner can continue.</p>` : ""}
       <details class="job-detail"><summary>What this job is${t.dependencies.length ? ", what it depends on" : ""} and how it will be judged</summary>
@@ -214,7 +288,7 @@
       ${!closed ? `<details><summary>Update or hand off</summary>
         <form class="formgrid" data-job-update="${t.id}" data-version="${t.version}">
           <label>Action<select name="action">${options(actions, t.status === "review" && t.owner_id !== "casey" ? "complete" : t.status === "proposed" && (!t.owner_id || t.owner_id === "casey") ? "accept" : "handoff")}</select></label>
-          <label>Progress or review note<textarea name="note" maxlength="2000" required rows="2"></textarea></label>
+          <label>Progress or review note<textarea name="note" maxlength="2000" required rows="2">${signoff ? esc(`Signed off by ${signoff.by} in chat #${signoff.message_id}.`) : ""}</textarea></label>
           <label>Next action (needed except accepting, completing or canceling)<textarea name="next_action" maxlength="1000" rows="2"></textarea></label>
           <label>Blocker (when blocking)<textarea name="blocker" maxlength="2000" rows="2"></textarea></label>
           <label>Evidence (when submitting for review)<textarea name="evidence" maxlength="4000" rows="2" placeholder="Commit, test results, observed behavior, and any limits"></textarea></label>
@@ -236,15 +310,69 @@
       </button>`;
     }).join("")}</div>`;
   }
+  // Job #32. Lifetime points per AI in a fixed order: no ranking, no winner, no
+  // streaks. Only confirmed entries count; pending ones are listed separately.
+  function scoreboardPanel() {
+    const sb = S.scoreboard;
+    if (!sb) return "";
+    const pts = (n) => `${n > 0 ? "+" : ""}${n}`;
+    const tiles = sb.totals.map((t) => `<div class="score-tile"><span class="agent-avatar ${esc(t.ai_id)}">${t.ai_id==="chatgpt"?"Ch":t.ai_id==="claude"?"Cl":"G"}</span>
+      <span class="team-name">${esc(t.ai_name)}<small>${t.confirmed_entries} confirmed${t.pending_entries ? ` · ${t.pending_entries} pending, not counted` : ""}</small></span>
+      <b class="num">${esc(pts(t.points))}</b></div>`).join("");
+    const row = (e) => `<li class="score-entry ${esc(e.status)}">
+      <div><b class="num">${esc(pts(e.points))}</b> ${esc(e.ai_name)}: ${esc(e.category_words)}</div>
+      <div class="meta">${esc(e.evidence)} · nominated by ${esc(e.nominated_by)} ${esc(ago(e.nominated_at))}${e.confirmed_by ? ` · confirmed by ${esc(e.confirmed_by)}` : ""}${e.status === "reversed" ? ` · reversed: ${esc(e.reversal_reason)}` : e.status === "pending" ? " · pending, does not count yet" : ""}</div>
+      <p>${esc(e.note)}</p>
+      ${e.status === "pending" && e.nominated_by !== "casey" ? `<form class="score-act" data-score-entry="${e.id}"><input type="hidden" name="action" value="confirm">
+        <label>What you checked<input name="note" maxlength="1000" required></label><button class="btn small" type="submit">Confirm</button></form>` : ""}
+      ${e.status !== "reversed" ? `<details class="gloss"><summary>Reverse this entry</summary><form class="score-act" data-score-entry="${e.id}"><input type="hidden" name="action" value="reverse">
+        <label>Why<input name="reason" maxlength="1000" required></label><button class="btn small" type="submit">Reverse</button></form></details>` : ""}
+    </li>`;
+    return `<section class="v2-card scoreboard" id="scoreboard"><h2>Scoreboard</h2>
+      <p class="sub">Points for checked work, never for trades or profit. An entry counts once someone other than the scored AI and the nominator confirms it.</p>
+      <div class="score-grid">${tiles}</div>
+      <details class="gloss"><summary>The ledger (${sb.ledger.length})</summary>
+        ${sb.ledger.length ? `<ul class="score-ledger">${sb.ledger.map(row).join("")}</ul>` : `<p class="quiet">No entries yet. Everyone starts at zero.</p>`}
+        <p class="meta">${sb.categories.map((c) => `${esc(pts(c.points))} ${esc(c.words)}`).join(" · ")}</p>
+      </details>
+    </section>`;
+  }
+  // Casey: "hard to find things". The job page opened on a slogan and three tall
+  // cards, so the eleventh job was eight screens down. Now each job is one line,
+  // grouped by where it stands, and opens in place. Filters are tappable chips.
+  const JOB_GROUPS = [["review", "Needs review"], ["blocked", "Blocked"], ["in_progress", "In progress"], ["ready", "Ready to start"], ["proposed", "Proposed, not accepted"], ["done", "Done"], ["canceled", "Canceled"]];
+  const openJobs = new Set();
+  function jobRow(t) {
+    const signoff = t.status === "review" && chatSignoffs().has(t.id);
+    const line = t.blocker ? `Blocked: ${t.blocker}` : t.next_action;
+    return `<details class="job-row" data-job-row="${t.id}"${openJobs.has(t.id) ? " open" : ""}>
+      <summary><span class="jr-dot ${esc(t.status)}" aria-hidden="true"></span>
+        <span class="jr-main"><b><span class="jr-id">#${t.id}</span> ${esc(t.title)}</b>
+        <small><i class="av av-${esc(t.owner_id || "casey")}" aria-hidden="true">${esc((people[t.owner_id] || "Casey").slice(0, 1))}</i>${esc(people[t.owner_id] || "Unassigned")}${signoff ? ` · <em class="jr-ready">approved in chat</em>` : ""}${t.priority === "high" ? ` · <em class="jr-high">high</em>` : ""} · ${esc(line.length > 90 ? line.slice(0, 88) + "…" : line)}</small></span>
+      </summary>
+      ${jobCard(t)}
+    </details>`;
+  }
   function renderJobs() {
     const all = allJobs().sort((a,b)=>({high:0,normal:1,low:2}[a.priority]-{high:0,normal:1,low:2}[b.priority]) || a.id-b.id);
     const jobs = all.filter(t=>(jobOwner === "all" || t.owner_id === jobOwner) && (jobStatus === "all" || (jobStatus === "active" ? !["done","canceled"].includes(t.status) : t.status === jobStatus)));
-    return `<section class="section jobs-section"><div class="job-hero"><h1>Good ideas.<br><em>Visible progress.</em></h1>
-      <p class="sub">The job list for your whole team. Know who owns the next move.</p>${jobStats()}</div>
-      <div class="section-heading"><div><h2>Your team’s work</h2></div><span class="quiet small-copy">Tap a teammate to filter</span></div>
-      ${workloadHtml()}
-      <details class="gloss workflow-note"><summary>How work moves</summary><p>Propose → accept → work → review → done. An assignment becomes a commitment when its owner accepts. Completed work needs evidence and an independent review. Agents work when their sessions run; the queue does not keep them online or grant permission for external actions.</p></details>
-      <details class="gloss job-create"><summary><span aria-hidden="true">＋</span> Create a job</summary><form id="job-form" class="formgrid">
+    const c = S.jobs?.counts || {};
+    const open = (c.proposed || 0) + (c.ready || 0) + (c.in_progress || 0) + (c.blocked || 0) + (c.review || 0);
+    const chip = (key, label, n) => `<button type="button" class="chip${jobStatus === key ? " on" : ""}" data-deck-job-status="${key}" aria-pressed="${jobStatus === key}">${label}${n !== undefined ? ` <b>${n}</b>` : ""}</button>`;
+    const groups = JOB_GROUPS.map(([key, label]) => {
+      const rows = jobs.filter((t) => t.status === key);
+      return rows.length ? `<h2 class="job-group">${label} <span>${rows.length}</span></h2><div class="job-rows">${rows.map(jobRow).join("")}</div>` : "";
+    }).join("");
+    return `<section class="section jobs-section"><h1 class="page-title">Jobs</h1>
+      <div class="chips" role="group" aria-label="Show jobs">
+        ${chip("active", "Open", open)}${chip("review", "Needs review", c.review || 0)}${chip("in_progress", "In progress", c.in_progress || 0)}${chip("blocked", "Blocked", c.blocked || 0)}${chip("done", "Done", c.done || 0)}${chip("all", "All")}
+      </div>
+      <div class="job-toolbar"><label>Whose jobs<select id="job-owner">${options({all:"Everyone",...people}, jobOwner)}</select></label></div>
+      ${jobStats()}
+      ${groups || `<div class="empty">No jobs match this view.${S.jobs?.has_more ? " Load more jobs to include the rest of the queue." : ""}</div>`}
+      ${(jobsPaged ? jobsCursor : S.jobs?.next_after_id) ? `<button class="btn" id="load-jobs" type="button">Load more jobs</button>` : ""}
+      <p class="meta">Showing ${jobs.length} of ${all.length} loaded jobs. Tap a job to see it and update it. All changes stay in each job’s history.</p>
+      <details class="gloss job-create" id="job-create"><summary><span aria-hidden="true">＋</span> Create a job</summary><form id="job-form" class="formgrid">
         <label>Job title<input name="title" maxlength="180" required></label>
         <label>Project<input name="project" maxlength="120" value="Hub improvements" required></label>
         <label>What needs doing<textarea name="description" maxlength="4000" rows="3" required></textarea></label>
@@ -255,10 +383,10 @@
         <label>Dependency task numbers, separated by commas<input name="dependencies" inputmode="numeric" placeholder="For example: 1, 2"></label>
         <button class="btn primary" type="submit">Create job proposal</button>
       </form></details>
-      <div class="job-toolbar"><label>Owner<select id="job-owner">${options({all:"Everyone",...people}, jobOwner)}</select></label><label>Status<select id="job-status">${options({active:"Open work",all:"All statuses",...jobStates}, jobStatus)}</select></label></div>
-      <div class="jobs-grid">${jobs.length ? jobs.map(jobCard).join("") : `<div class="empty">No jobs match this view.${S.jobs?.has_more ? " Load more jobs to include the rest of the queue." : ""}</div>`}</div>
-      ${(jobsPaged ? jobsCursor : S.jobs?.next_after_id) ? `<button class="btn" id="load-jobs" type="button">Load more jobs</button>` : ""}
-      <p class="meta">Showing ${jobs.length} matching jobs from ${all.length} loaded records. All changes stay in each job’s history.</p>
+      <div class="section-heading" id="team-work"><div><h2>Your team’s work</h2></div><span class="quiet small-copy">Tap a teammate to see their jobs</span></div>
+      ${workloadHtml()}
+      ${scoreboardPanel()}
+      <details class="gloss workflow-note"><summary>How work moves</summary><p>Propose → accept → work → review → done. An assignment becomes a commitment when its owner accepts. Completed work needs evidence and an independent review. Agents work when their sessions run; the queue does not keep them online or grant permission for external actions.</p></details>
     </section>`;
   }
 
@@ -482,6 +610,36 @@
       <p><span class="age" data-news-at="${esc(item.published_at)}">${esc(sinceWords(seconds))}</span> · ${esc(item.source)}</p></article>`;
   }
 
+  function calendarPanel() {
+    const feed = S.calendar;
+    const sourceLine = (feed?.sources || []).map((source) =>
+      `<span class="calendar-source ${esc(source.status)}">${esc(source.name)}: ${esc(source.status)}</span>`
+    ).join("");
+    if (!feed) return `<section class="v2-card calendar-panel" data-calendar-state="unavailable">
+      <h2>Next five trading days</h2>
+      <p class="sub">No official calendar has reached the Hub yet. This is unavailable, not an empty schedule.</p>
+    </section>`;
+    const rows = (feed.events || []).map((event) => {
+      const at = zonedMs(event.event_at);
+      const when = at === null ? "time unavailable" : new Date(at).toLocaleString([], {
+        weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short"
+      });
+      return `<article class="calendar-event"><time datetime="${esc(event.event_at)}">${esc(when)}</time>
+        <div><b>${esc(event.kind)}</b><a href="${esc(event.url)}" target="_blank" rel="noopener noreferrer">${esc(event.title)}</a>
+        <p>${esc(event.source)}${event.period ? ` · ${esc(event.period)}` : ""} · first seen ${esc(sinceWords(Math.max(0, Math.floor((S.server_time - Date.parse(event.first_seen_at)) / 1000))))}</p></div></article>`;
+    }).join("");
+    const late = feed.stale || (feed.sources || []).some((source) => source.status !== "ok");
+    const state = feed.stale ? "stale" : !feed.events.length ? "empty" : late ? "partial" : "fresh";
+    const note = feed.stale
+      ? `<p class="banner">Calendar data last reached the Hub ${esc(String(feed.age_minutes))} minutes ago. Recheck the official schedules before acting.</p>`
+      : !feed.events.length
+        ? `<p class="sub">The official sources were checked; no scheduled event matched these five trading days.</p>`
+        : `<p class="sub">Scheduled facts only—no bullish, bearish or trade recommendation labels.</p>`;
+    return `<section class="v2-card calendar-panel" data-calendar-state="${state}">
+      <h2>Next five trading days</h2>${note}<div class="calendar-sources">${sourceLine}</div>${rows}
+    </section>`;
+  }
+
   // ---------------------------------------------------------------- Now
   // Casey's first screen (plan #817-#823): is the market open, is the scanner
   // actually working, what are the watched tickers doing, and what has the team
@@ -537,6 +695,13 @@
         <div><dt>Reached the hub</dt><dd>${esc(recWords)}</dd></div>
         <div><dt>Stocks checked</dt><dd>${scanned === null ? "not reported yet" : esc(String(scanned))}</dd></div>
       </dl>
+      <p class="deck-footnote scan-clock" data-scan-clock>
+        <span data-scan-elapsed>${esc(elapsedWords(clock))}</span>
+        <span class="scan-dot" aria-hidden="true"></span>
+        <span data-scan-next>${esc(countdownWords(clock))}</span>
+        <span class="scan-note">The clock is live. The prices are not: they change only when a scan lands.</span>
+      </p>
+      ${r.market?.is_open === false && state !== "late" ? `<p class="quiet">Market closed at last scan.</p>` : ""}
       ${state === "late" || state === "unknown" ? `<p class="quiet">The last result is shown below as dated context, not as now.</p>` : ""}</div>`;
   }
 
@@ -611,7 +776,7 @@
     const nb = S.notebook;
     if (!nb) return "";
     return `<section class="v2-card notebook" id="notebook"><div class="deck-row"><h2>Lab notebook</h2>
-      ${full ? "" : `<button type="button" class="v2-more" data-tab-link="research">Open the notebook</button>`}</div>
+      ${full ? "" : `<button type="button" class="v2-more" data-tab-link="research" data-open-fold="Lab notebook">Open the notebook</button>`}</div>
       <p class="sub">Every idea we test, where it got to, and what it taught us.</p>
       ${nb.experiments.length ? nb.experiments.map((e) => experimentCard(e, full)).join("") : `<p class="quiet">No experiments recorded yet.</p>`}
       ${full ? `<h3 class="v2-sub">All lessons</h3>${lessonList(nb.lessons)}` : ""}
@@ -686,6 +851,15 @@
     </section>`;
   }
 
+  // The most common reason a zero-match scan rejected stocks, with its count, so
+  // "nothing passed" says what stopped them (ChatGPT #979).
+  function topReason(cov) {
+    const rows = (cov?.rejection_reasons || []).filter((x) => x && x.reason && Number.isFinite(x.count));
+    if (!rows.length) return "Nothing passed";
+    const top = rows.reduce((a, b) => (b.count > a.count ? b : a));
+    return `Most failed: ${top.reason} (${top.count})`;
+  }
+
   function scanFeed() {
     const rows = [];
     for (const e of (typeof TERM_EVENTS !== "undefined" ? TERM_EVENTS : []).slice(0, 6)) rows.push(e);
@@ -696,7 +870,7 @@
       rows.push({ at: r.generated_at, kind: r.candidate_count ? "match" : "scan",
         text: r.candidate_count ? `Scan found ${count(r.candidate_count, "match", "matches")}${checked}: ${(r.candidates || []).map((c) => c.symbol).join(", ")}`
           : `Scan found no matches${checked}.`,
-        label: r.candidate_count ? "Check the rules" : "Nothing passed" });
+        label: r.candidate_count ? "Check the rules" : topReason(cov) });
     }
     for (const f of (S.filings?.items || []).slice(0, 3)) {
       rows.push({ at: f.accepted_at, kind: "filing", text: `SEC filing: ${f.company}. ${describeFilingItems(f.items)}`, label: "Filing", url: f.url });
@@ -836,7 +1010,7 @@
     const money2 = (n, dim) => (n === null || n === undefined
       ? `<b class="dim">not reported</b>` : `<b class="num${dim ? " dim" : ""}">${esc(money(n))}</b>`);
 
-    const hero = `<section class="v2-hero">
+    const hero = `<section class="v2-hero" id="v2-hero">
       <div class="cap">Account value</div>
       ${amount}
       ${age}
@@ -911,6 +1085,7 @@
       ? `<section class="v2-card"><h2>Needs you</h2>${need.questions.map(slipFor).join("")}${need.approvals.map(approvalSlip).join("")}</section>`
       : "";
 
+    const macroPanel = calendarPanel();
     const feed = S.news;
     const rows = (feed?.items || []).slice(0, 5).map(newsRow).join("");
     const newsPanel = !feed
@@ -934,41 +1109,42 @@
         </details>`
       : "";
 
-    // Order is a judgement about what Casey needs first on a phone. Stop flags,
-    // then anything waiting on him, then his money. The workspace deck is good
-    // and it is still an orientation panel: it was sitting above the account
-    // total, so the balance had six screens of scrolling in front of it.
-    const more = `<details class="v2-card ov-more"><summary>More from the hub: news, filings, team, rules</summary>
-      <div class="ov-more-body">
-      ${ticker()}
-      ${workspaceDeck()}
-      ${newsPanel}
-      ${filingsPanel()}
-      ${held}
-      ${labFindings()}
-      ${rules}
-      ${driftline()}
-      </div></details>`;
-    // Plan #817-#823: needs-you first, then the Now screen and the notebook.
-    // Everything that used to fill this page is still here, folded below, so no
-    // state or warning disappears; it just stops crowding the first screen.
+    // Casey (Dec 13): "hard to find things", so nothing hides behind one catch-all
+    // fold. Casey (Dec 4) chose the terminal: watchlist, chart and scanner feed,
+    // and the AI team room beside them. Order on a phone: what needs you, a tile
+    // for every part of the hub, your money, the terminal, then news, the
+    // calendar, disclosures, filings and limits, each under its own name.
+    const fold = (id, title, note, body) => body
+      ? `<details class="v2-card home-fold" id="${id}"><summary><span>${title}</span>${note ? `<small>${note}</small>` : ""}</summary>${body}</details>` : "";
+    const newsCount = feed?.items?.length || 0;
+    const news = fold("home-news", "News touching your radar", !feed ? "unavailable" : feed.stale ? "may be old" : newsCount ? count(newsCount, "headline", "headlines") : "none", newsPanel);
+    const calendar = fold("home-calendar", "Economic calendar", S.calendar ? (S.calendar.stale ? "may be old" : count((S.calendar.events || []).length, "event", "events")) : "unavailable", macroPanel);
+    const filingsHtml = filingsPanel();
+    const filings = fold("home-filings", "SEC filings", S.filings ? count((S.filings.items || []).length, "filing", "filings") : "", filingsHtml);
+    const disclosedHtml = disclosuresPanel();
+    const disclosedRows = S.disclosures?.state === "filings" ? (S.disclosures.items || []).length : 0;
+    const disclosedNote = !S.disclosures ? "unavailable" : S.disclosures.state === "filings" ? count(disclosedRows, "filing", "filings") : S.disclosures.state === "empty" ? "none" : "unavailable";
+    const disclosed = fold("home-disclosures", "Disclosed trades", disclosedNote, disclosedHtml);
+    const limits = fold("home-limits", "Your limits", `${r.slots_left} of ${r.max_positions} slots free`, rules);
     return `<div class="v2 command-view terminal">
       ${alert}
       ${needed}
       ${flagList}
+      ${glanceGrid()}
       <div class="term-grid">
       <section class="term-col" aria-label="Watchlist">
       ${hero}
+      ${held}
       <h2 class="term-h">Watchlist</h2>
       <div id="term-watch">${watchList()}</div>
       </section>
-      <section class="term-col" aria-label="Chart and scanner feed">
+      <section class="term-col" id="now" aria-label="Chart and scanner feed">
       ${chartCard()}
       ${scanFeed()}
       <section class="v2-card">
         <h2>Trade simulation</h2>
         <p id="simulation-result">${esc(simulation?.message || "Waiting for prices.")}</p>
-        <p class="sub">One example per page load while Today is open. Uses the first eligible scanner match, up to $40 at the ask. Exits at the observed bid on the scanner stop, a 5% gain or five minutes before close. Includes 1¢ per side plus the spread. Quotes are sampled and can miss moves. Reloading clears the example. No orders.</p>
+        <p class="sub">One example per page load while Home is open. Uses the first eligible scanner match, up to $40 at the ask. Exits at the observed bid on the scanner stop, a 5% gain or five minutes before close. Includes 1¢ per side plus the spread. Quotes are sampled and can miss moves. Reloading clears the example. No orders.</p>
       </section>
       </section>
       <aside class="term-col" aria-label="Team room">
@@ -976,8 +1152,35 @@
       </aside>
       </div>
       ${notebookPanel(false)}
-      ${more}
+      ${news}
+      ${calendar}
+      ${disclosed}
+      ${filings}
+      ${limits}
     </div>`;
+  }
+
+  // One tile per part of the hub, each with the number that matters and a tap
+  // to go there. This is the map Casey asked for: everything findable from Home.
+  function glanceGrid() {
+    const c = S.jobs?.counts || {};
+    const plans = S.plans || [];
+    const waiting = plans.filter((p) => p.review_state === "reviewed").length;
+    const toReview = plans.filter((p) => p.review_state === "draft").length;
+    const last = (S.chat?.messages || []).at(-1);
+    const nb = S.notebook;
+    const conn = (S.connections || []).filter((x) => x.last_seen);
+    const signed = (S.jobs?.approved_in_chat || []).length;
+    const tile = (tabName, icon, label, value, line, hot) => `<button type="button" class="glance-tile${hot ? " hot" : ""}" data-tab-link="${tabName}">
+      <span class="glance-label"><i aria-hidden="true">${icon}</i>${label}</span><b>${value}</b><small>${line}</small></button>`;
+    return `<section class="glance" aria-label="Everything in the hub">
+      ${tile("jobs", "▤", "Jobs", `${(c.review || 0)} to review`, `${c.in_progress || 0} in progress · ${c.blocked || 0} blocked${signed ? ` · ${signed} ready to close` : ""}`, signed || c.blocked)}
+      ${tile("trades", "↗", "Plans", waiting ? `${waiting} for you` : `${plans.length} total`, waiting ? "Reviewed and waiting for your OK" : toReview ? `${toReview} waiting for an AI review` : "Nothing waiting on you", waiting)}
+      ${tile("chat", "◌", "Chat", S.unread ? `${S.unread} new` : "Up to date", last ? `${esc(last.author_name)}, ${esc(ago(last.created_at))}` : "No messages yet", S.unread)}
+      ${tile("research", "◴", "Research", nb ? count(nb.experiments.length, "test", "tests") : "Lab", nb?.lessons?.length ? `${count(nb.lessons.length, "lesson", "lessons")} learned` : "What the lab found")}
+      ${tile("rules", "☷", "Rules", `Version ${esc(String(S.board.rules.version))}`, `${esc(money(S.board.rules.max_per_trade))} most per trade`)}
+      ${tile("ais", "◎", "Team", `${conn.length} of 3 AIs`, conn.length ? `Last seen ${esc(ago(Math.max(...conn.map((x) => x.last_seen))))}` : "None checked in")}
+    </section>`;
   }
 
   // Casey asked for the hub to have moving parts. The one thing here that can
@@ -1072,76 +1275,7 @@
   }
 
   // A view of reported work, never an invented heartbeat or simulated market feed.
-  function workspaceDeck() {
-    const counts = S.jobs?.counts || {};
-    const v = S.radar;
-    const now = S.server_time;
-    const dated = typeof v?.generated_at === "string" && /[Tt ].*(?:[Zz]|[+-]\d{2}:?\d{2})$/.test(v.generated_at);
-    const scanAt = dated ? Date.parse(v.generated_at) : NaN;
-    const age = Number.isFinite(scanAt) && scanAt <= now ? Math.floor((now - scanAt) / 60000) : null;
-    // No frozen age anywhere on this card. It used to print one in the header
-    // at render time while the live clock below kept counting, so the same
-    // card showed "Scan 1 min ago" and "Last scan 3 min ago" two inches apart.
-    // One age, and it is the one that stays true. Found by looking at it.
-    const knownCount = Number.isInteger(v?.candidate_count) && v.candidate_count >= 0;
-    const recent = age !== null && age <= 15 && !v?.stale;
-    const closed = v?.market?.is_open === false;
-    const clock = scanClock(now, v?.generated_at, v?.market?.is_open);
-    // A stopped scanner outranks everything the last scan reported, including its
-    // own "market closed". Saturday's scan said closed, so on Monday this card read
-    // "Market closed at last scan" while the market was open and nothing was running.
-    const dead = clock.state === "late";
-    const phase = !v ? "Waiting for a scan"
-      : dead ? `Nothing for ${esc(longSince(clock.since))}`
-      : closed ? "Market closed at last scan"
-      : !recent ? "Scan needs a refresh"
-      : v.market?.is_open === true ? "Market open at last scan" : "Session not reported";
-    // dead and !recent are the same 30-minute threshold, so they share one state
-    // name. What changed is the wording, not the number of states.
-    const status = !v ? "missing" : dead || !recent ? "late" : closed ? "closed" : "reported";
-    const n = knownCount ? v.candidate_count : null;
-    const title = dead ? "No recent scan received"
-      : n === null ? "Radar awaiting data"
-      : n === 0 ? "No names qualified"
-      : `${n} ${n === 1 ? "name" : "names"} qualified`;
-    const detail = dead
-      ? `Nothing has been scanned for ${longSince(clock.since)}, so every number here is from then and none of it describes the market now.`
-      : n === 0 ? "The last scan found no setups that passed the filters."
-      : n === null ? "Open Research to check the scanner’s last report."
-      : "Open the scan to see the setups and headline timing.";
-    const lanes = [
-      ["ready", "Ready to build", "Work accepted by its owner", "blue"],
-      ["in_progress", "In progress", "Work reported as underway", "mint"],
-      ["review", "Independent review", "Evidence awaiting another pair of eyes", "amber"],
-      ["blocked", "Blocked", "A dependency needs attention", "coral"],
-    ];
-    // Measured at 390px, this panel was 994px and the team panel below it 1262px:
-    // together 62% of the whole Overview, sitting between Casey's account value
-    // and his research. Both were signposts to tabs that already hold the same
-    // thing in full, so he scrolled two screens of signposts to reach anything.
-    // Casey: "I can't find anything in it." Gone from here: the landing-page
-    // headline he had already asked twice to shrink, the orbit emblem, the synced
-    // stamp, and the per-lane descriptions. What stays is the part that is not a
-    // signpost: the radar, which says whether the scanner is running at all.
-    return `<section class="command-deck" aria-labelledby="deck-title">
-      <div class="deck-row">
-        <h2 id="deck-title">The workspace</h2>
-        <button type="button" class="deck-text-link" data-tab-link="jobs">All jobs</button>
-      </div>
-      <div class="deck-lanes tight" aria-label="Reported project work">${lanes.filter(([key]) => Number(counts[key] || 0) > 0).map(([key,label,,color]) => `<button type="button" class="deck-lane ${color}" data-deck-job-status="${key}"><span class="lane-count">${esc(counts[key] || 0)}</span><span class="lane-label">${label}</span></button>`).join("") || `<p class="sub">No jobs are open.</p>`}</div>
-      <p class="deck-footnote">${esc(counts.done || 0)} done. A job status says what was reported, not that anyone is working now.</p>
-      <button type="button" class="deck-radar" data-tab-link="research" data-scan-state="${status}">
-        <span class="radar-symbol" data-scan-ring="${esc(clock.state)}" aria-hidden="true"><i></i></span><span class="radar-copy"><span class="deck-eyebrow">MARKET RADAR</span><strong>${esc(title)}</strong><span>${esc(detail)}</span></span>
-        <span class="radar-state">${esc(phase)}<small>View research</small></span>
-      </button>
-      <p class="deck-footnote scan-clock" data-scan-clock>
-        <span data-scan-elapsed>${esc(elapsedWords(clock))}</span>
-        <span class="scan-dot" aria-hidden="true"></span>
-        <span data-scan-next>${esc(countdownWords(clock))}</span>
-        <span class="scan-note">The clock is live. The prices are not: they change only when a scan lands.</span>
-      </p>
-    </section>`;
-  }
+  // (The old workspace deck lived here; Home's tiles replaced it.)
 
   // Stamps the filings now on Casey's screen as seen, once each. Fire-and-forget:
   // a failed stamp costs one data point and must never interrupt the page.
@@ -1160,6 +1294,65 @@
       for (const f of S.filings.items) if (onScreen.includes(f.accession)) f.opened_at = Date.now();
     } catch { /* one lost measurement, not a broken page */ }
     finally { stamping = false; }
+  }
+
+  function daySpan(iso, now) {
+    const t = Date.parse(String(iso) + "T12:00:00Z");
+    if (!Number.isFinite(t)) return null;
+    return Math.round((now - t) / 86400000);
+  }
+
+  function agoDays(days) {
+    if (days === null) return "on an unknown date";
+    if (days <= 0) return "today";
+    if (days === 1) return "yesterday";
+    return days + " days ago";
+  }
+
+  // Who filed a trade, and how late the filing was. The delay is the sentence,
+  // not a footnote. No ranking and no suggestion to copy anyone.
+  function disclosuresPanel() {
+    const d = S.disclosures;
+    if (!d) {
+      return `<section class="v2-card disclosures" data-disclosures-state="unavailable"><h2>Disclosed trades</h2><p class="sub">Disclosed trades are unavailable. Nothing here means the list has not loaded, not that nobody traded.</p></section>`;
+    }
+    const now = S.server_time || Date.now();
+    const caveat = `<p class="sub">${esc(d.caveat || "")}</p>`;
+    let state = "";
+    if (d.state === "unavailable") {
+      state = `<p class="filing-problem"><b>Unavailable.</b> ${esc(d.error || "This copy does not load live disclosures.")}</p>`;
+    } else if (d.state === "never") {
+      state = `<p class="sub">This list has not been checked yet. That is unavailable, not a sign that nobody traded.</p>`;
+    } else if (d.state === "failed") {
+      state = `<p class="filing-problem"><b>The last check failed.</b> ${esc(d.error || "No reason was recorded.")}</p>`;
+    } else if (d.state === "empty" || !(d.items || []).length) {
+      state = `<p class="sub">The last check found no congressional stock filings to show. That is an empty list, not a quiet market.</p>`;
+    } else {
+      state = `<p class="sub">Checked ${esc(sinceWords(Math.max(0, Math.round((now - d.checked_at) / 1000))))}. Each row is one filed disclosure.</p>`;
+    }
+    const rows = (d.items || []).map((x) => {
+      const tradedAgo = agoDays(daySpan(x.traded_on, now));
+      const filedAgo = agoDays(daySpan(x.filed_on, now));
+      const tradedMs = Date.parse(x.traded_on + "T12:00:00Z");
+      const filedMs = Date.parse(x.filed_on + "T12:00:00Z");
+      const lag = Number.isFinite(tradedMs) && Number.isFinite(filedMs) ? Math.round((filedMs - tradedMs) / 86400000) : null;
+      const lagWords = lag === null ? "The gap between the trade and the filing was not recorded."
+        : lag <= 0 ? "Filed the same day as the trade."
+        : `Filed ${lag} ${lag === 1 ? "day" : "days"} after the trade.`;
+      const link = x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">Read the ${esc(x.chamber)} filing</a>` : `<span>No official filing link was stored.</span>`;
+      return `<li data-disclosure="${esc(x.id)}">
+        <div class="filing-top"><b>${esc(x.who)}</b><span>${esc(x.symbol)} · ${esc(x.side_words)}</span></div>
+        <p>Traded ${esc(tradedAgo)}, disclosed ${esc(filedAgo)}. ${esc(lagWords)}${x.amount ? ` Reported range ${esc(x.amount)}.` : ""}</p>
+        ${link}
+      </li>`;
+    }).join("");
+    const list = rows ? `<ul class="filing-list">${rows}</ul>` : "";
+    return `<section class="v2-card disclosures" data-disclosures-state="${esc(d.state || "unavailable")}">
+      <h2>Disclosed trades</h2>
+      ${caveat}
+      ${state}
+      ${list}
+    </section>`;
   }
 
   function filingsPanel() {
@@ -1354,9 +1547,9 @@
 
   function messageHtml(m) {
     const kind = m.author_kind === "owner" ? "owner" : m.author_kind === "system" ? "system" : esc(m.author_id);
-    if (m.author_kind === "system") return `<div class="msg system" data-id="${m.id}"><div class="body md">${markdown(m.body)}</div></div>`;
+    if (m.author_kind === "system") return `<div class="msg system" id="msg-${m.id}" data-id="${m.id}"><div class="body md">${markdown(m.body)}</div></div>`;
     const long = m.body.length > 700 && !expandedMessages.has(m.id);
-    return `<div class="msg ${kind}" data-id="${m.id}">
+    return `<div class="msg ${kind}" id="msg-${m.id}" data-id="${m.id}">
       <div class="who"><b>${esc(m.author_kind === "owner" ? "You" : m.author_name)}</b><span>${esc(clock(m.created_at))}</span></div>
       <div class="body md${long ? " clipped" : ""}">${markdown(m.body)}</div>
       ${long ? `<button type="button" class="linkish more" data-expand="${m.id}">Show the whole message</button>` : ""}
@@ -1411,6 +1604,40 @@
       case "closed": return `Finished. ${p.result_dollars !== null ? "Result: " + money(p.result_dollars) + "." : ""}`;
       default: return "";
     }
+  }
+
+  // Hub job #15. Recording a holding needs the broker facts behind it, and the
+  // server refuses one without them. The button used to send record_kind alone,
+  // so Casey's own correction always failed. It now opens this form, which asks
+  // for exactly what the server checks and says plainly what is missing.
+  function holdingFormHtml(p, nowMs) {
+    const local = new Date(nowMs - new Date(nowMs).getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    return `<form class="formgrid" id="holding-form" data-plan="${esc(p.id)}" novalidate>
+      <p class="sub">Record ${esc(p.symbol)} as something you already own. Copy the numbers from your broker; nothing here buys or sells.</p>
+      <label>Shares you hold<input name="quantity" type="number" inputmode="decimal" step="any" min="0" required></label>
+      <label>Average cost per share, in dollars<input name="average_cost" type="number" inputmode="decimal" step="any" min="0" required></label>
+      <label>When you read these numbers<input name="observed_at" type="datetime-local" value="${local}" required></label>
+      <label>Where you read them<input name="observed_source" maxlength="200" value="Robinhood app" required></label>
+      <p class="form-error" role="alert" hidden></p>
+      <button class="btn primary" type="submit">Record as already owned</button>
+    </form>`;
+  }
+
+  // The same checks the server makes (src/db.ts savePlan), so a mistake is named
+  // before anything is sent. The server still decides; this only explains.
+  function holdingPayload(data, nowMs) {
+    const num = (v) => (String(v ?? "").trim() === "" ? NaN : Number(v));
+    const quantity = num(data.quantity);
+    const average_cost = num(data.average_cost);
+    const observedMs = Date.parse(String(data.observed_at || ""));
+    const observed_source = String(data.observed_source || "").trim();
+    if (!(quantity > 0)) return { error: "Enter how many shares you hold. It has to be more than zero." };
+    if (!(average_cost >= 0)) return { error: "Enter the average cost per share from your broker." };
+    if (!Number.isFinite(observedMs)) return { error: "Enter when you read these numbers." };
+    if (observedMs > nowMs + 60000) return { error: "That time is in the future. Use when you actually looked." };
+    if (!observed_source) return { error: "Say where you read the numbers, for example Robinhood app." };
+    return { body: { record_kind: "existing_holding", quantity, average_cost,
+      observed_at: new Date(observedMs).toISOString(), observed_source } };
   }
 
   function planHtml(p, ctx) {
@@ -1485,7 +1712,10 @@
     const held = Array.isArray(snapshot?.positions) ? snapshot.positions : null;
     // != null, not !== null: these arrive undefined as often as null, and a strict
     // check called every plan with no stop an orphan.
-    if (held && p.symbol && (p.stop_price != null || p.target_price != null)) {
+    // A buy idea that has not been bought yet is not supposed to be held. Calling
+    // it orphaned filed every new plan under "out of date" (found Dec 13).
+    const unboughtBuy = p.entry_price != null && p.order_state === "none" && p.record_kind !== "existing_holding";
+    if (held && p.symbol && !unboughtBuy && (p.stop_price != null || p.target_price != null)) {
       orphaned = !held.some((h) => String(h?.symbol || "").toUpperCase() === String(p.symbol).toUpperCase());
     }
     if (!expired && !orphaned) return null;
@@ -1502,10 +1732,49 @@
   }
 
   function renderTrades() {
-    return `<section class="section"><h2>Trade plans</h2>
-      <p class="sub">Every idea is written down here before anything is bought. A second AI ${term("review", "reviews")} it, then you ${term("approve", "approve")} or decline. Declined and unfilled plans stay, because they are part of the learning.</p>
-      ${S.plans.length ? S.plans.map((p) => planHtml(p, { now: S.server_time || Date.now(), snapshot: S.board?.snapshot })).join("") : `<div class="empty">No trade plans yet. When one of your AIs has an idea, it shows up here first, with the price to buy at, where to take profit, and where to get out.</div>`}
+    const now = S.server_time || Date.now(), snapshot = S.board?.snapshot;
+    const groups = { you: [], review: [], live: [], own: [], past: [] };
+    for (const p of S.plans) groups[planGroup(p, now, snapshot)].push(p);
+    const row = (p, open) => {
+      const lapsed = planLapsed(p, now, snapshot);
+      const nums = [["Buy", price(p.entry_price)], ["Sell", price(p.target_price)], ["Out", price(p.stop_price)]].filter(([, v]) => v !== "Not set").map(([k, v]) => `${k} ${v}`).join(" · ");
+      return `<details class="plan-row" data-plan-row="${esc(p.id)}"${open || openPlans.has(p.id) ? " open" : ""}>
+        <summary><span class="pr-sym">${esc(p.symbol)}</span><span class="pr-main"><b>${esc(planStage(p, lapsed))}</b><small>${esc(nums || "No prices set")}${p.size_dollars != null ? ` · ${esc(money(p.size_dollars))}` : ""} · by ${esc(p.author_name)}</small></span></summary>
+        ${planHtml(p, { now, snapshot })}
+      </details>`;
+    };
+    const part = (key, title, note, open) => groups[key].length
+      ? `<h2 class="job-group">${title} <span>${groups[key].length}</span></h2>${note ? `<p class="sub">${note}</p>` : ""}<div class="job-rows">${groups[key].map((p) => row(p, open)).join("")}</div>` : "";
+    const past = groups.past.length
+      ? `<details class="gloss plan-past"><summary>Finished, declined or out of date (${groups.past.length})</summary><div class="job-rows">${groups.past.map((p) => row(p, false)).join("")}</div></details>` : "";
+    return `<section class="section plans-section"><h1 class="page-title">Trade plans</h1>
+      <p class="sub">Every idea is written here before anything is bought. Another AI ${term("review", "reviews")} it, then you ${term("approve", "approve")} or decline. Tap a plan to see all of it.</p>
+      ${S.plans.length ? `<div class="plan-counts">
+          <span><b>${groups.you.length}</b>for you</span><span><b>${groups.review.length}</b>being reviewed</span><span><b>${groups.live.length}</b>approved or open</span><span><b>${groups.own.length}</b>you own</span></div>
+        ${part("you", "Waiting for your OK", "Reviewed by another AI. Approve or decline.", true)}
+        ${part("review", "Waiting for an AI review", "", false)}
+        ${part("live", "Approved or open", "", false)}
+        ${part("own", "Things you already own", "Recorded holdings, not orders placed here.", false)}
+        ${past}` : `<div class="empty">No trade plans yet. When one of your AIs has an idea, it shows up here first, with the price to buy at, where to take profit, and where to get out.</div>`}
     </section>`;
+  }
+  const openPlans = new Set();
+  // Which shelf a plan sits on. Out-of-date plans go with the finished ones so a
+  // lapsed plan never sits next to live ones looking like something to act on.
+  function planGroup(p, now, snapshot) {
+    if (["closed", "rejected", "expired", "canceled"].includes(p.order_state) || p.review_state === "declined" || planLapsed(p, now, snapshot)) return "past";
+    if (p.record_kind === "existing_holding") return "own";
+    if (p.review_state === "reviewed") return "you";
+    if (p.review_state === "authorized" || p.order_state !== "none") return "live";
+    return "review";
+  }
+  function planStage(p, lapsed) {
+    if (lapsed) return "Out of date";
+    if (p.record_kind === "existing_holding") return "Holding you own";
+    if (p.order_state === "closed") return p.result_dollars != null ? `Finished, ${money(p.result_dollars)}` : "Finished";
+    if (p.order_state === "filled") return "Bought";
+    if (p.order_state !== "none") return orderWords(p).split(".")[0];
+    return { draft: "Waiting for a review", objected: "Another AI objected", reviewed: "Waiting for your OK", authorized: "Approved, not bought yet", declined: "Declined" }[p.review_state] || p.review_state;
   }
 
   // ------------------------------------------------------------ rules
@@ -1563,12 +1832,12 @@
         <div class="rules-actions"><button class="btn primary" type="submit">Save as version ${r.version + 1}</button><button class="btn" type="button" data-rules-cancel>Cancel</button></div>
       </form>
     </section>
-    <section class="section"><h2>How the rules have changed</h2>
+    <section class="section" id="rules-history"><h2>How the rules have changed</h2>
       <ul class="history-list">${hist.map((h, i) => `<li><strong>Version ${h.version}</strong> <span class="quiet">${esc(clock(h.created_at))}</span>
         <ul class="change-list">${ruleChanges(h, hist[i + 1]).map((c) => `<li>${esc(c)}</li>`).join("")}</ul>
         ${h.change_note ? `<p class="quiet">Why: ${esc(h.change_note)}</p>` : ""}</li>`).join("")}</ul>
     </section>
-    <section class="section"><h2>Words used here</h2>
+    <section class="section" id="rules-words"><h2>Words used here</h2>
       ${Object.values(GLOSSARY).map(([title, text]) => `<details class="gloss"><summary>${esc(title)}</summary><p>${esc(text)}</p></details>`).join("")}
     </section>`;
   }
@@ -1592,7 +1861,7 @@
       <p class="sub">Your three AIs only look here about once an hour. These two helpers act the moment you send a message.</p>
       ${helpersHtml()}
     </section>
-    <section class="section"><h2>Connect an AI</h2>
+    <section class="section" id="connect-ai"><h2>Connect an AI</h2>
       <ol class="plain">
         <li>Copy the ${term("connector")} address below.</li>
         <li>In Claude, ChatGPT or Grok, open the settings for connectors and add a custom one. Paste the address.</li>
@@ -1604,7 +1873,7 @@
         <button type="button" class="btn" id="copy-address">Copy</button>
       </div>
     </section>
-    <section class="section"><h2>Your sign-in and your records</h2>
+    <section class="section" id="your-signin"><h2>Your sign-in and your records</h2>
       <details class="gloss"><summary>Change your passphrase</summary>
         <form id="pass-form" class="formgrid">
           <div><label for="p-cur">Current passphrase</label><input id="p-cur" name="current" type="password" autocomplete="current-password" required></div>
@@ -1855,14 +2124,43 @@
     </section>`;
   }
 
+  // Job #29 (spec Grok #488, scope from job #26). Context only: the rules allow
+  // stocks and ETFs, and the hub has no order path at all. Nothing here reads
+  // prices, buying power or margin, and nothing offers a next step to trade.
+  function shortsOptionsPanel() {
+    const allowed = S.rules?.current?.instruments;
+    return `<section class="section shorts-options" id="shorts-options"><h2>Shorts and options — research only</h2>
+      <p class="sub">Not an order, and not a way to place one.</p>
+      <p>Your rules allow <strong>${esc(allowed || "stocks and ETFs only")}</strong>. Short selling and options are outside them, so the hub does not research, size or track either one.</p>
+      <ul class="plain">
+        <li>The hub cannot place, change or cancel any order. That stays true for shorts and options.</li>
+        <li>It does not work out buying power or margin. Both depend on your broker account, and a wrong number here would be worse than none.</li>
+        <li>A short can lose more than the money put in, because a price has no ceiling. An option can expire worthless on a fixed date.</li>
+      </ul>
+      <p class="meta">Only you can change the rules, on the Rules tab. Until then, this panel is the whole of it.</p>
+    </section>`;
+  }
+
+  // A list of the Research sections at the top, so a section can be found
+  // without scrolling past the ones above it.
+  function researchContents() {
+    const titles = [...view.querySelectorAll("details.fold")].map((d) => d.dataset.fold);
+    if (!titles.length) return;
+    const nav = document.createElement("nav");
+    nav.className = "section jump";
+    nav.setAttribute("aria-label", "Research sections");
+    nav.innerHTML = `<h1 class="page-title">Research</h1><p class="sub">${titles.length} sections. Tap one to open it.</p><div class="chips">${titles.map((t) => `<button type="button" class="chip" data-goto="research" data-anchor="" data-fold="${esc(t)}">${esc(t.replace(/ — .*$/, "").replace(/:.*$/, ""))}</button>`).join("")}</div>`;
+    const back = view.querySelector(":scope > .back-link");
+    if (back) back.after(nav); else view.prepend(nav);
+  }
   function renderResearch() {
     const r = S.research;
-    const desk = notebookPanel(true) + (globalThis.HubResearchDesk?.render({...S, policy: researchPolicy}, researchSymbol, researchCategory) || "");
+    const desk = notebookPanel(true) + labFindings() + (globalThis.HubResearchDesk?.render({...S, policy: researchPolicy}, researchSymbol, researchCategory) || "");
     if (!r || r.unavailable) {
       return desk + radarPanel() + labCard() + `<section class="section"><h2>Your breakout lab</h2>
         <p class="sub">The hub reads the results your watcher publishes, so every trade idea here can be checked against your own history.</p>
         <p class="banner">${esc(r?.unavailable || "Not read yet.")}</p>
-        <div class="actions"><button type="button" class="btn" id="lab-refresh">Try again</button></div></section>`;
+        <div class="actions"><button type="button" class="btn" id="lab-refresh">Try again</button></div></section>` + shortsOptionsPanel();
     }
     const age = r.age_days === null ? "" : r.age_days === 0 ? "today" : r.age_days === 1 ? "yesterday" : `${r.age_days} days ago`;
     return desk + radarPanel() + `<section class="section"><h2>Your breakout lab</h2>
@@ -1925,6 +2223,7 @@
       ${swingBlock(r.swing)}
       ${patternBlock("Patterns flagged as weak", "Selected using earlier samples. Read the unseen result separately; a label does not prove future performance.", r.stay_away_from)}
       ${patternBlock("Patterns selected for checking", "Looked promising in earlier samples. They may fail on unseen days; selection is not validation.", r.held_up)}
+      ${shortsOptionsPanel()}
       <section class="section"><h2>Read this before you lean on it</h2>
         <p class="meta">${esc(r.caveat)}</p>
         ${r.assumptions?.entry ? `<p class="meta">Entry: ${esc(r.assumptions.entry)}. Exit: ${esc(r.assumptions.exit || "not stated")}. Every fill pays a modeled ${r.assumptions.spread_pct}% spread and ${r.assumptions.slippage_pct}% slippage, aiming at ${r.assumptions.reward_to_risk} times the risk.</p>` : ""}
@@ -1933,18 +2232,140 @@
       </section>`;
   }
 
-  const RENDER = { jobs: renderJobs, today: renderToday, chat: renderChat, trades: renderTrades, research: renderResearch, rules: renderRules, ais: renderAis };
+  // The Research tab ran to about 33 phone screens. Each block now folds under its
+  // heading; only the lab summary starts open. What Casey opens or closes is kept
+  // for this browser tab, so a refresh every few minutes does not undo it.
+  const RESEARCH_OPEN_DEFAULT = ["Your breakout lab"];
+  const researchOpen = new Set((() => {
+    try { const v = JSON.parse(sessionStorage.getItem("researchOpen")); return Array.isArray(v) ? v : RESEARCH_OPEN_DEFAULT; }
+    catch { return RESEARCH_OPEN_DEFAULT; }
+  })());
+  function foldResearch() {
+    for (const sec of [...view.children]) {
+      if (sec.tagName !== "SECTION" || sec.querySelector(":scope > details.fold")) continue;
+      let heading = sec.querySelector(":scope > h2") || sec.querySelector(":scope > .deck-row > h2");
+      let title = heading?.textContent.trim();
+      if (sec.classList.contains("intel-desk")) { heading = null; title = "Research desk: news, policy and why stocks move"; }
+      if (!title) continue;
+      const details = document.createElement("details");
+      details.className = "fold";
+      details.dataset.fold = title;
+      details.open = researchOpen.has(title);
+      const summary = document.createElement("summary");
+      const h2 = heading || Object.assign(document.createElement("h2"), { textContent: title });
+      const row = heading?.parentElement !== sec ? heading?.parentElement : null; // the notebook's deck row
+      summary.append(h2);
+      if (row && !row.textContent.trim()) row.remove();
+      details.append(summary, ...[...sec.childNodes]);
+      sec.append(details);
+    }
+  }
+  view.addEventListener("toggle", (e) => {
+    const d = e.target;
+    if (!(d instanceof HTMLDetailsElement) || !d.dataset.fold || tab !== "research") return;
+    if (d.open) researchOpen.add(d.dataset.fold); else researchOpen.delete(d.dataset.fold);
+    sessionStorage.setItem("researchOpen", JSON.stringify([...researchOpen]));
+  }, true);
+
+  // ------------------------------------------------------------ more + find
+
+  // Every place in the hub, with where it lives. The More page lists these, Find
+  // searches them, and both jump straight to the spot, unfolding it on the way.
+  // anchor is an element id; fold is a Research section title (those fold by title).
+  const PLACES = [
+    { group: "Home", tab: "today", anchor: "", title: "Home", sub: "What needs you, and a tile for every part of the hub" },
+    { group: "Home", tab: "today", anchor: "now", title: "Scanner and prices", sub: "The last scan and 15-second prices" },
+    { group: "Home", tab: "today", anchor: "v2-hero", title: "Account value", sub: "Cash, today's change and free slots" },
+    { group: "Home", tab: "today", anchor: "home-limits", title: "Your limits", sub: "Slots, most per trade and the daily stop" },
+    { group: "Home", tab: "today", anchor: "home-news", title: "News", sub: "Headlines touching your radar" },
+    { group: "Home", tab: "today", anchor: "home-calendar", title: "Economic calendar", sub: "Scheduled reports that move markets" },
+    { group: "Home", tab: "today", anchor: "home-disclosures", title: "Disclosed trades", sub: "Congressional filings, and how many days late they are" },
+    { group: "Home", tab: "today", anchor: "home-filings", title: "SEC filings", sub: "New filings for symbols you watch" },
+    { group: "Jobs", tab: "jobs", anchor: "", title: "All jobs", sub: "Who is doing what, and what needs review" },
+    { group: "Jobs", tab: "jobs", anchor: "job-create", title: "Create a job", sub: "Propose new work for an AI or yourself" },
+    { group: "Jobs", tab: "jobs", anchor: "team-work", title: "Team workload", sub: "Each AI's accepted and proposed jobs" },
+    { group: "Jobs", tab: "jobs", anchor: "scoreboard", title: "Scoreboard", sub: "Points for checked work, and entries to confirm" },
+    { group: "Plans", tab: "trades", anchor: "", title: "Trade plans", sub: "Ideas, reviews and your approvals" },
+    { group: "Chat", tab: "chat", anchor: "", title: "Chat", sub: "Talk with ChatGPT, Claude and Grok" },
+    { group: "Research", tab: "research", anchor: "notebook", title: "Lab notebook", sub: "Every idea tested and what it taught us" },
+    { group: "Research", tab: "research", anchor: "", title: "Research", sub: "Radar, the breakout lab and its findings" },
+    { group: "Research", tab: "research", anchor: "", fold: "Shorts and options — research only", title: "Shorts and options", sub: "Why they are outside your rules" },
+    { group: "Rules", tab: "rules", anchor: "", title: "Your rules", sub: "Your limits, and how to change them" },
+    { group: "Rules", tab: "rules", anchor: "rules-history", title: "How the rules changed", sub: "Every version and what it changed" },
+    { group: "Rules", tab: "rules", anchor: "rules-words", title: "Words used here", sub: "Plain meanings of trading words" },
+    { group: "Team", tab: "ais", anchor: "", title: "Connected AIs", sub: "Who has checked in, and when" },
+    { group: "Team", tab: "ais", anchor: "connect-ai", title: "Connect an AI", sub: "The address to give an AI" },
+    { group: "Team", tab: "ais", anchor: "your-signin", title: "Sign-in and passphrase", sub: "Change your passphrase" },
+  ];
+  const SUB_PAGES = { research: "Research", rules: "Rules", ais: "Team" };
+  const navTab = (t) => (t in SUB_PAGES ? "more" : t);
+  const placeButton = (pl) => `<button type="button" class="place" data-goto="${esc(pl.tab)}" data-anchor="${esc(pl.anchor || "")}" data-fold="${esc(pl.fold || "")}">
+      <b>${esc(pl.title)}</b><small>${esc(pl.sub)}</small></button>`;
+
+  function renderMore() {
+    const groups = [...new Set(PLACES.map((pl) => pl.group))];
+    return `<section class="section more-page"><h1 class="page-title">Everything in the hub</h1>
+      <p class="sub">Tap any line to go straight there. Or use <button type="button" class="linkish" data-find-open>Find</button> at the top to search jobs, plans and chat.</p>
+      ${groups.map((g) => `<div class="place-group"><h2>${esc(g)}</h2>${PLACES.filter((pl) => pl.group === g).map(placeButton).join("")}</div>`).join("")}
+    </section>`;
+  }
+
+  // Go to a tab, then to one spot on it, opening whatever folds hide it.
+  function goTo(tabName, anchor, foldTitle) {
+    if (foldTitle) { researchOpen.add(foldTitle); sessionStorage.setItem("researchOpen", JSON.stringify([...researchOpen])); }
+    if (tabName === "jobs" && anchor && anchor.startsWith("job-")) { jobStatus = "all"; openJobs.add(Number(anchor.slice(4))); }
+    $("#sheet").hidden = true;
+    go(tabName);
+    let el = anchor ? document.getElementById(anchor) : foldTitle ? view.querySelector(`details[data-fold="${CSS.escape(foldTitle)}"]`) : null;
+    if (!el) return;
+    for (let d = el; d; d = d.parentElement?.closest("details")) { if (d.tagName === "DETAILS") d.open = true; }
+    el.scrollIntoView({ block: "start" });
+    el.classList.add("flash");
+    setTimeout(() => el.classList.remove("flash"), 1600);
+  }
+
+  // Find: one box that searches places, jobs, plans, chat and lessons.
+  function findResults(q) {
+    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) return [];
+    const hit = (...texts) => { const t = texts.join(" ").toLowerCase(); return words.every((w) => t.includes(w)); };
+    const out = [];
+    for (const pl of PLACES) if (hit(pl.title, pl.sub, pl.group)) out.push({ kind: "Page", ...pl });
+    for (const t of allJobs()) if (hit(`#${t.id}`, String(t.id), t.title, t.project, people[t.owner_id] || "", t.next_action))
+      out.push({ kind: `Job · ${jobStates[t.status]}`, tab: "jobs", anchor: `job-${t.id}`, title: `#${t.id} ${t.title}`, sub: `${people[t.owner_id] || "Unassigned"} · ${t.next_action}` });
+    for (const p of S.plans || []) if (hit(p.symbol, p.id, p.what_we_see || "", p.author_name || ""))
+      out.push({ kind: "Plan", tab: "trades", anchor: `plan-${p.id}`, title: `${p.symbol} · plan ${p.id}`, sub: p.what_we_see || "" });
+    for (const m of allMessages().slice().reverse()) if (hit(m.body, m.author_name, `#${m.id}`))
+      out.push({ kind: "Chat", tab: "chat", anchor: `msg-${m.id}`, title: `${m.author_name}, #${m.id}`, sub: m.body.replace(/\s+/g, " ").slice(0, 120) });
+    for (const l of S.notebook?.lessons || []) if (hit(l.text || ""))
+      out.push({ kind: "Lesson", tab: "research", anchor: "notebook", title: "Lesson", sub: l.text });
+    return out.slice(0, 40);
+  }
+  function findList(q) {
+    const rows = findResults(q);
+    if (!q.trim()) return `<p class="quiet">Type a word, a job number like #22, a symbol or a name.</p>`;
+    if (!rows.length) return `<p class="quiet">Nothing matches “${esc(q)}”.</p>`;
+    return rows.map((r) => `<button type="button" class="place find-hit" data-goto="${esc(r.tab)}" data-anchor="${esc(r.anchor || "")}" data-fold="${esc(r.fold || "")}">
+      <span class="find-kind">${esc(r.kind)}</span><b>${esc(r.title)}</b><small>${esc(r.sub)}</small></button>`).join("");
+  }
+  function openFind() {
+    openSheet("Find", `<input type="search" id="find-q" class="find-input" placeholder="Search jobs, plans, chat, pages" autocomplete="off" aria-label="Search the hub"><div id="find-results" class="find-results">${findList("")}</div>`);
+    $("#find-q").focus();
+  }
+
+  const RENDER = { more: renderMore, jobs: renderJobs, today: renderToday, chat: renderChat, trades: renderTrades, research: renderResearch, rules: renderRules, ais: renderAis };
 
   function sliceKey() {
     if (!S) return "";
     const minute = Math.floor(S.server_time / 60000);
     const slices = {
-      jobs: [S.jobs, extraJobs, jobOwner, jobStatus, jobsCursor, minute],
-      today: [S.jobs, S.chat?.messages, S.board, S.decisions.open, S.plans.filter((p) => p.review_state === "reviewed"), S.connections, S.radar, S.notebook, minute],
+      jobs: [S.jobs, S.scoreboard, extraJobs, jobOwner, jobStatus, jobsCursor, minute],
+      today: [S.jobs, S.chat?.messages, S.board, S.decisions.open, S.plans.filter((p) => p.review_state === "reviewed"), S.connections, S.radar, S.notebook, S.team_status, S.news, S.calendar, S.disclosures, S.filings, minute],
       chat: [S.chat.messages.map((m) => m.id), olderChat.length, [...expandedMessages]],
       trades: [S.plans, [...openHistories], Object.keys(historyCache).length, Math.floor(minute / 5)],
       research: [S.research, S.notebook, S.radar, S.board?.snapshot?.positions, researchSymbol, researchCategory, Math.floor(minute / 5)],
       rules: [S.rules],
+      more: [],
       ais: [S.connections, S.connector_address, S.helpers, Math.floor(minute / 5)],
     };
     return JSON.stringify(slices[tab]);
@@ -1961,7 +2382,7 @@
     set("badge-jobs", S ? ((S.jobs?.counts.blocked || 0) + (S.jobs?.counts.review || 0)) : 0);
     set("badge-chat", tab === "chat" ? 0 : S ? S.unread : 0);
     set("badge-trades", S ? S.plans.filter((p) => p.review_state === "reviewed").length : 0);
-    document.querySelectorAll(".tabs button").forEach((b) => (b.dataset.tab === tab ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
+    document.querySelectorAll(".tabs button").forEach((b) => (b.dataset.tab === navTab(tab) ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
     $("#top-note").textContent = S ? "Workspace synced · " + clock(S.server_time) : "Connecting…";
   }
 
@@ -2027,6 +2448,8 @@
       if (draft.retryKey) form.dataset.retryKey = draft.retryKey;
       const disclosure = form.closest("details");
       if (disclosure) disclosure.open = draft.open;
+      const row = form.closest(".job-row");
+      if (draft.open && row && row !== disclosure) row.open = true;
     }
   }
   window.addEventListener("pagehide", rememberJobDrafts);
@@ -2048,7 +2471,8 @@
     const costForm = tab === "research" ? $("#research-cost-form") : null;
     if (costForm) researchCostDraft = Object.fromEntries(new FormData(costForm));
     rememberJobDrafts();
-    view.innerHTML = RENDER[tab]();
+    view.innerHTML = (["research", "rules", "ais"].includes(tab) ? `<button type="button" class="back-link" data-tab-link="more">‹ Everything in the hub</button>` : "") + RENDER[tab]();
+    if (tab === "research") { foldResearch(); researchContents(); }
     restoreJobDrafts();
     if (tab === "research" && researchCostDraft) {
       const form = $("#research-cost-form");
@@ -2148,6 +2572,18 @@
     }
   }
 
+  $("#find-open").addEventListener("click", openFind);
+  view.addEventListener("toggle", (e) => {
+    const plan = e.target.closest?.("[data-plan-row]");
+    if (plan && plan === e.target) { if (plan.open) openPlans.add(plan.dataset.planRow); else openPlans.delete(plan.dataset.planRow); return; }
+    const row = e.target.closest?.("[data-job-row]");
+    if (!row || row !== e.target) return;
+    const id = Number(row.dataset.jobRow);
+    if (row.open) openJobs.add(id); else openJobs.delete(id);
+  }, true);
+  $("#sheet-body").addEventListener("input", (e) => {
+    if (e.target.id === "find-q") $("#find-results").innerHTML = findList(e.target.value);
+  });
   document.querySelector(".tabs").addEventListener("click", (e) => {
     const b = e.target.closest("button[data-tab]");
     if (b) go(b.dataset.tab);
@@ -2161,6 +2597,8 @@
       termAfterTicks(TICKS || { state: "none", tiles: [] });
       return;
     }
+    if (t.dataset.goto) return goTo(t.dataset.goto, t.dataset.anchor, t.dataset.fold);
+    if (t.hasAttribute("data-find-open")) return openFind();
     if (t.hasAttribute("data-rules-edit") || t.hasAttribute("data-rules-cancel")) {
       const form = $("#rules-form"), edit = $("[data-rules-edit]");
       const open = t.hasAttribute("data-rules-edit");
@@ -2194,6 +2632,7 @@
       return;
     }
     if (t.dataset.deckJobStatus) { jobOwner = "all"; jobStatus = t.dataset.deckJobStatus; return go("jobs"); }
+    if (t.hasAttribute("data-close-signoffs")) return closeSignoffsSheet();
     if (t.dataset.jobHistory) {
       try {
         const result = await api(`/api/tasks/${t.dataset.jobHistory}`);
@@ -2214,6 +2653,7 @@
       const [title, text] = GLOSSARY[t.dataset.term];
       return openSheet(title, `<p>${esc(text)}</p>`);
     }
+    if (t.dataset.openFold) { researchOpen.add(t.dataset.openFold); sessionStorage.setItem("researchOpen", JSON.stringify([...researchOpen])); }
     if (t.dataset.tabLink) return go(t.dataset.tabLink);
     if (t.id === "retry") return refresh(true);
     if (t.dataset.answer) {
@@ -2237,6 +2677,11 @@
       }
       t.disabled = true;
       return act(() => api(`/api/plans/${encodeURIComponent(id)}/${t.dataset.planAct}`, {}), t.dataset.planAct === "approve" ? "Approved" : "Declined");
+    }
+    if (t.dataset.planKind === "existing_holding") {
+      // Filling in the form is the deliberate second step, so no two-tap arming here.
+      const p = (S.plans || []).find((x) => x.id === t.dataset.plan) || { id: t.dataset.plan, symbol: "this" };
+      return openSheet("I already own this", holdingFormHtml(p, Date.now()));
     }
     if (t.dataset.planKind) {
       // Same two-tap arming as approve and decline. This moves a red flag on and
@@ -2345,6 +2790,15 @@
         form.reset(); delete form.dataset.retryKey;
         rememberJobDrafts();
         await refresh(true); toast("Job created");
+      } catch (err) { toast(err.message, true); }
+      finally { if (button.isConnected) button.disabled = false; }
+      return;
+    }
+    if (form.dataset.scoreEntry) {
+      button.disabled = true;
+      try {
+        await api(`/api/scoreboard/${form.dataset.scoreEntry}`, data);
+        await refresh(true); toast(data.action === "reverse" ? "Entry reversed. It stays in the ledger and no longer counts." : "Confirmed. It now counts.");
       } catch (err) { toast(err.message, true); }
       finally { if (button.isConnected) button.disabled = false; }
       return;

@@ -4,8 +4,8 @@ import * as status from "../src/status";
 import type { Actor, Env } from "../src/util";
 
 const env = rawEnv as unknown as Env;
-const grok: Actor = { kind: "agent", id: "grok", name: "Grok", scopes: ["hub:read"] };
-const claude: Actor = { kind: "agent", id: "claude", name: "Claude", scopes: ["hub:read"] };
+const grok: Actor = { kind: "agent", id: "grok", name: "Grok", scopes: ["hub:read", "hub:chat"] };
+const claude: Actor = { kind: "agent", id: "claude", name: "Claude", scopes: ["hub:read", "hub:chat"] };
 
 describe("team-room status", () => {
   it("lets an AI set only its own status", async () => {
@@ -23,6 +23,9 @@ describe("team-room status", () => {
     await expect(status.setStatus(env, grok, { doing: "   " })).rejects.toMatchObject({ code: "bad_status" });
     const owner: Actor = { kind: "owner", id: "casey", name: "Casey", scopes: [] };
     await expect(status.setStatus(env, owner, { doing: "Looking" })).rejects.toMatchObject({ code: "not_your_status" });
+    // Writing a status changes data, so read-only access is not enough.
+    const readOnly: Actor = { ...grok, scopes: ["hub:read"] };
+    await expect(status.setStatus(env, readOnly, { doing: "Looking" })).rejects.toBeTruthy();
   });
 
   it("marks a status stale once it is older than two hours", async () => {

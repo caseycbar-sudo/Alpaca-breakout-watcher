@@ -23,7 +23,7 @@ function card(id: string, doing: string | null, at: number | null, now: number):
 
 /** Record what this AI is doing. Refuses to write a row for anyone else. */
 export async function setStatus(env: Env, actor: Actor, input: { doing?: unknown; agent_id?: unknown }): Promise<StatusCard> {
-  requireScope(actor, "hub:read");
+  requireScope(actor, "hub:chat");
   if (actor.kind !== "agent") {
     throw new HubError(403, "not_your_status", "Only a connected AI can set its own status.");
   }

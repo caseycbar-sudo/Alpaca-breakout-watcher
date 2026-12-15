@@ -64,6 +64,26 @@ describe("receiving a scan", () => {
 });
 
 describe("reading the radar", () => {
+  it("retains coverage and rejection counts through storage on a zero-candidate scan", async () => {
+    const coverage = {
+      symbols_discovered: 12, symbols_evaluated: 12, symbols_qualified: 0, symbols_rejected: 12,
+      rejection_reasons: [{ reason: "price", count: 12 }],
+      discovery_failures: [], market_filter: { passed: true, context: "regular session" },
+    };
+    await radar.receive(armed(), post({ ...SCAN, candidates: [], scan_coverage: coverage }, "shared-secret"));
+    const shown = await radar.current(base);
+    expect(shown?.candidate_count).toBe(0);
+    expect(shown?.scan_coverage).toEqual(coverage);
+  });
+
+  it("keeps missing and invalid counts unknown", () => {
+    const clean = (value: unknown) => radar.clean({ scan_coverage: value }, "posted by the watcher").scan_coverage;
+    expect(clean(undefined)).toBeNull();
+    expect(clean({ symbols_discovered: -1, symbols_rejected: false, symbols_qualified: 0 })).toMatchObject({
+      symbols_discovered: null, symbols_evaluated: null, symbols_rejected: null, symbols_qualified: 0,
+    });
+  });
+
   it("ignores a copy with no timestamp rather than calling it the newest", async () => {
     // The public repo has long carried an empty placeholder dashboard with no time on it.
     const empty = radar.clean({ schema_version: 1, generated_at: null, candidates: [] }, "published with the nightly lab run");
@@ -369,4 +389,47 @@ it("preserves evaluated and first-exclusion counts on a received zero-match scan
   } }, "posted by the watcher").coverage;
   expect(blocked).toMatchObject({ symbols_scanned: 0, discovery_failures: ["most-actives"],
     market_filter: { passed: false, context: "SPY below VWAP" } });
+});
+
+describe("a pull request's Preview (ChatGPT #953)", () => {
+  const preview = () => ({ ...base, DB: base.DB, HUB_ENV: "preview" }) as Env;
+
+  it("shows only the synthetic 81 checked / 0 matches scan, and never fetches the nightly copy", async () => {
+    // Real scans in the store must not leak into a preview.
+    await db.setSetting(base, "radar_latest", JSON.stringify({ stored_at: Date.now(), radar: radar.clean(SCAN, "posted by the watcher") }));
+    const realFetch = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls += 1;
+      throw new Error("a preview must not fetch");
+    }) as typeof fetch;
+    try {
+      const r = await radar.current(preview());
+      expect(calls).toBe(0);
+      expect(r).toMatchObject({ candidate_count: 0, candidates: [], arrived_via: "as synthetic preview test data" });
+      expect(r!.scan_coverage).toMatchObject({ symbols_evaluated: 81, symbols_qualified: 0 });
+      expect(r!.note).toMatch(/SYNTHETIC/);
+      expect(JSON.stringify(r)).not.toContain("ONFO");
+    } finally {
+      globalThis.fetch = realFetch;
+      await db.setSetting(base, "radar_latest", "");
+    }
+  });
+
+  it("with an empty test database it still shows the synthetic scan and fetches nothing", async () => {
+    const realFetch = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls += 1;
+      throw new Error("a preview must not fetch");
+    }) as typeof fetch;
+    try {
+      const r = await radar.current(preview());
+      expect(calls).toBe(0);
+      expect(r!.candidate_count).toBe(0);
+      expect(r!.received_at).toBe(Date.parse("2026-12-12T16:01:00Z"));
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
 });

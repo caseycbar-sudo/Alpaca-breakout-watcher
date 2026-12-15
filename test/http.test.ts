@@ -323,5 +323,16 @@ describe("the AI door", () => {
 
     const back = await post(`/api/plans/${plan.id}/record-kind`, { record_kind: "trade_plan" });
     expect(((await back.json()) as any).plan.record_kind).toBe("trade_plan");
+    // The website's "I already own this" form sends the time as a date string, not
+    // milliseconds. That used to read as missing, so the button always failed.
+    const observed = Date.now() - 120_000;
+    const fromForm = await post(`/api/plans/${plan.id}/record-kind`, { record_kind: "existing_holding", quantity: 2, average_cost: 31.4, observed_at: new Date(observed).toISOString(), observed_source: "Robinhood app" });
+    expect(fromForm.status).toBe(200);
+    const saved = ((await fromForm.json()) as any).plan;
+    expect(saved.record_kind).toBe("existing_holding");
+    expect(saved.observed_at).toBe(observed);
+
+    const future = await post(`/api/plans/${plan.id}/record-kind`, { record_kind: "existing_holding", quantity: 2, average_cost: 31.4, observed_at: new Date(Date.now() + 3_600_000).toISOString(), observed_source: "Robinhood app" });
+    expect(future.status).toBe(400);
   });
 });

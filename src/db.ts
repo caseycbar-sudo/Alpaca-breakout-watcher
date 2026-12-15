@@ -11,6 +11,7 @@ import {
   clampInt,
   now,
   numOrNull,
+  timeOrNull,
   ownerOnly,
   requireScope,
   textOrNull,
@@ -724,7 +725,8 @@ export async function savePlan(env: Env, actor: Actor, input: Record<string, unk
     const facts = {
       quantity: input.quantity !== undefined ? numOrNull(input.quantity) : existing?.quantity ?? null,
       average_cost: input.average_cost !== undefined ? numOrNull(input.average_cost) : existing?.average_cost ?? null,
-      observed_at: input.observed_at !== undefined ? numOrNull(input.observed_at) : existing?.observed_at ?? null,
+      // The website sends a date string and AIs send milliseconds; both mean a moment.
+      observed_at: input.observed_at !== undefined ? timeOrNull(input.observed_at) : existing?.observed_at ?? null,
       observed_source: input.observed_source !== undefined
         ? textOrNull(input.observed_source, 500) : existing?.observed_source ?? null,
     };
@@ -792,7 +794,7 @@ export async function savePlan(env: Env, actor: Actor, input: Record<string, unk
         numOrNull(input.est_loss_at_stop), textOrNull(input.wrong_if, 1000), textOrNull(input.good_until, 60),
         textOrNull(input.sources, 2000), rules.version,
         kind, numOrNull(input.quantity), numOrNull(input.average_cost),
-        numOrNull(input.observed_at), textOrNull(input.observed_source, 500),
+        timeOrNull(input.observed_at), textOrNull(input.observed_source, 500),
       )
       .run();
     await planEvent(env, newId, actor, kind === "existing_holding" ? "recorded a holding Casey already owned" : "created the plan");
@@ -838,7 +840,7 @@ export async function savePlan(env: Env, actor: Actor, input: Record<string, unk
   }
   for (const f of numFields) {
     if (input[f] !== undefined) {
-      const v = numOrNull(input[f]);
+      const v = f === "observed_at" ? timeOrNull(input[f]) : numOrNull(input[f]);
       if (v !== (existing as any)[f]) changes[f] = v;
     }
   }
