@@ -755,6 +755,72 @@
     </section>`;
   }
 
+  // Simulation only. One hypothetical position per page, using observed IEX
+  // quotes. A gap ends the observation without inventing an exit price.
+  function simulateScan(previous, scan, ticks, now) {
+    if (previous?.finished) return previous;
+    const time = value => typeof value === "string" && /(?:Z|[+-]\d\d:\d\d)$/.test(value)
+      ? Date.parse(value) : NaN;
+    const close = time(ticks?.session_close);
+    const fetched = time(ticks?.fetched_at);
+    const ready = ticks?.state === "ok" && ticks.session_open_by_clock === true &&
+      fetched <= now && now - fetched <= 45000 && close > now && close - now <= 23400000;
+    const open = previous?.entry ? previous : null;
+    const waiting = reason => ({ message: reason });
+    if (open && (now >= open.close || now - open.last > 45000)) {
+      return { ...open, finished: true, message: open.label + " · Incomplete quote history. Exit and result unknown." };
+    }
+    if (!ready) return open
+      ? { ...open, message: open.label + " · Waiting for fresh prices." }
+      : waiting("Waiting for an open session and fresh prices.");
+    const quote = symbol => {
+      const tile = ticks.tiles?.find(t => t.symbol === symbol);
+      const at = time(tile?.quote_at);
+      if (!tile || tile.stale !== false || !(at <= fetched && fetched - at <= 30000 && now - at <= 45000)) return null;
+      if (!Number.isFinite(tile.bid) || !Number.isFinite(tile.ask) || tile.bid <= 0 || tile.ask < tile.bid) return null;
+      return { at, bid: Math.floor(tile.bid * 100 + 1e-7), ask: Math.ceil(tile.ask * 100 - 1e-7) };
+    };
+    const dollars = cents => "$" + (cents / 100).toFixed(2);
+    if (open) {
+      const next = quote(open.symbol);
+      if (!next || next.at <= open.last || close !== open.close) {
+        return { ...open, message: open.label + " · Waiting for a new quote." };
+      }
+      const reason = next.bid <= open.stop ? "Stop" : next.bid >= open.target ? "Target" :
+        next.at >= close - 300000 ? "Session exit" : null;
+      if (!reason) return { ...open, last: next.at, message: open.label + " · Bid " + dollars(next.bid) };
+      const net = (next.bid - open.entry) * open.shares - 2;
+      return { ...open, finished: true, exit: next.bid, exitAt: next.at, net,
+        message: open.label + " · " + reason + " at " + dollars(next.bid) + " · Net " + dollars(net) };
+    }
+    const generated = time(scan?.generated_at);
+    const received = scan?.received_at;
+    if (scan?.arrived_via !== "posted by the watcher" || scan.stale !== false ||
+        scan.market?.is_open !== true || !Number.isFinite(received) ||
+        !(generated <= received && received <= now && now - generated <= 360000)) {
+      return waiting("Waiting for a fresh watcher scan.");
+    }
+    if (close - now <= 300000) return waiting("Entry window closed.");
+    if (!scan.candidates?.length) return waiting("No scanner candidates.");
+    for (const candidate of scan.candidates) {
+      const { symbol, technical_stop, price } = candidate;
+      if (!/^[A-Z][A-Z0-9.]{0,9}$/.test(symbol) || !Number.isFinite(technical_stop) || !Number.isFinite(price)) continue;
+      const next = quote(symbol);
+      if (!next || next.at <= received || next.ask > price * 100 + 1e-7 || next.bid < 1) continue;
+      const stop = Math.ceil(technical_stop * 100 - 1e-7);
+      const shares = Math.floor(3999 / next.ask);
+      if (stop < 1 || stop >= next.bid || shares < 1) continue;
+      const target = Math.ceil(next.ask * 105 / 100);
+      const label = symbol + " · " + shares + " shares at " + dollars(next.ask) +
+        " · Stop " + dollars(stop) + " · Target " + dollars(target);
+      return { symbol, shares, entry: next.ask, stop, target, close, last: next.at,
+        entryAt: next.at, label, message: label };
+    }
+    return waiting("No fresh quote meets the scan price, stop and $40 budget.");
+  }
+
+  let simulation = null;
+
   function renderToday() {
     const need = needsYou();
     const stops = S.board.exceptions.filter((e) => e.level === "stop");
@@ -899,6 +965,11 @@
       <section class="term-col" aria-label="Chart and scanner feed">
       ${chartCard()}
       ${scanFeed()}
+      <section class="v2-card">
+        <h2>Trade simulation</h2>
+        <p id="simulation-result">${esc(simulation?.message || "Waiting for prices.")}</p>
+        <p class="sub">One example per page load while Today is open. Uses the first eligible scanner match, up to $40 at the ask. Exits at the observed bid on the scanner stop, a 5% gain or five minutes before close. Includes 1¢ per side plus the spread. Quotes are sampled and can miss moves. Reloading clears the example. No orders.</p>
+      </section>
       </section>
       <aside class="term-col" aria-label="Team room">
       ${teamRoom()}
@@ -1771,6 +1842,19 @@
       </section>`;
   }
 
+  function budgetCard(replay) {
+    if (!replay) return '<p class="sub">$40 replay unavailable until the held-out ledger reconciles with the lab totals.</p>';
+    const sensitivity = replay.trades > 1
+      ? `Excluding the best day, ${esc(money(replay.without_best))}. Excluding the worst, ${esc(money(replay.without_worst))}.`
+      : "";
+    return `<section class="v2-card">
+      <h3>$40 historical replay · ${esc(replay.start)} to ${esc(replay.end)}</h3>
+      <p class="lead">${replay.trades ? esc(money(replay.net)) + " net" : "No affordable entries"} · ${esc(replay.wins)} wins in ${esc(replay.trades)} trades</p>
+      <p>${sensitivity}</p>
+      <p class="sub">First affordable learning signal each day from ${esc(replay.signals)} held-out signals. Ties go alphabetically. Whole shares, modeled lab fills and exits, plus 1¢ per side. This uses the lab’s exit rules. Today’s simulation uses a separate 5% target. Historical results can reflect how the stocks were selected.</p>
+    </section>`;
+  }
+
   function renderResearch() {
     const r = S.research;
     const desk = notebookPanel(true) + (globalThis.HubResearchDesk?.render({...S, policy: researchPolicy}, researchSymbol, researchCategory) || "");
@@ -1784,6 +1868,7 @@
     return desk + radarPanel() + `<section class="section"><h2>Your breakout lab</h2>
         <p class="sub">What your own rules actually did, replayed over past market days. This is where a trade idea gets checked against evidence instead of opinion.</p>
         <p class="lead">${esc(r.headline)}</p>
+        ${budgetCard(r.budget_replay)}
         ${r.stale ? `<p class="banner">The lab last ran ${esc(age)}. These findings are getting old, so the market it studied may not be the one you are trading.</p>` : ""}
         <p class="meta">Lab run ${esc(age)}${r.window?.start ? `, covering ${esc(r.window.start)} to ${esc(r.window.end)}` : ""}${r.window?.trading_days ? ` (${r.window.trading_days} trading days)` : ""}.</p>
         <div class="actions"><button type="button" class="btn" id="lab-refresh">Read the lab again</button></div>
@@ -2362,6 +2447,11 @@
     const now = Date.now();
     markCrossings(d.tiles || [], TICK_HIST, !TICKS_AT || now - TICKS_AT > 45000);
     TICKS = d; TICKS_AT = now;
+    if (tab === "today" && document.visibilityState === "visible") {
+      simulation = simulateScan(simulation, S?.radar, d, now);
+      const result = document.getElementById("simulation-result");
+      if (result) result.textContent = simulation.message;
+    }
     termAfterTicks(d);
   }
   setInterval(pollTicks, 15000);
