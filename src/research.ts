@@ -307,7 +307,57 @@ export function sleeves(raw: unknown) {
   };
 }
 
+// Replay the lab's existing modeled fills, including its spread and slippage.
+// This is a budget sensitivity check on learning signals, never an order gate.
+export function budgetReplay(raw: unknown) {
+  const data = obj(raw);
+  const patterns = obj(data.patterns);
+  const [start, end] = arr(patterns.unseen_range).map(str);
+  const baseline = obj(obj(patterns.baseline).unseen);
+  const validDate = (day: string) => /^\d{4}-\d{2}-\d{2}$/.test(day) &&
+    Number.isFinite(Date.parse(day)) && new Date(day).toISOString().startsWith(day);
+  if (!validDate(start) || !validDate(end) || start > end || data.schema_version !== 2) return null;
+  const first = new Map<string, { at: number; symbol: string; net: number }>();
+  const seen = new Set<string>();
+  let totalRisk = 0;
+  for (const item of arr(data.trade_ledger)) {
+    const row = obj(item);
+    const day = str(row.date);
+    if (!validDate(day)) return null;
+    if (day < start || day > end) continue;
+    const stamp = str(row.entry_time);
+    const at = Date.parse(stamp);
+    const symbol = str(row.symbol);
+    const entry = num(row.entry);
+    const exit = num(row.exit);
+    const risk = num(row.r_multiple);
+    if (!symbol || !stamp.startsWith(day + "T") || !/(-04:00|-05:00)$/.test(stamp) ||
+        !Number.isFinite(at) || entry === null || entry <= 0 || exit === null || exit < 0 || risk === null) return null;
+    const id = JSON.stringify([at, symbol, row.setup]);
+    if (seen.has(id)) return null;
+    seen.add(id);
+    totalRisk += risk;
+    const shares = Math.floor(39990000 / Math.ceil(entry * 1000000 - 1e-7));
+    if (!Number.isSafeInteger(shares) || shares < 1) continue;
+    const prior = first.get(day);
+    if (!prior || at < prior.at || (at === prior.at && symbol < prior.symbol)) {
+      first.set(day, { at, symbol, net: shares * (exit - entry) - 0.02 });
+    }
+  }
+  // Published ledgers are capped. Require both count and rounded R reconciliation.
+  const expected = num(baseline.total_r);
+  if (!seen.size || seen.size !== baseline.n || expected === null ||
+      Math.abs(totalRisk - expected) > 0.00051 + seen.size * 0.000051) return null;
+  const returns = [...first.values()].map(trade => trade.net);
+  const net = returns.reduce((sum, value) => sum + value, 0);
+  return { start, end, signals: seen.size, trades: returns.length,
+    wins: returns.filter(value => value > 0).length, net: round(net),
+    without_worst: returns.length > 1 ? round(net - Math.min(...returns)) : null,
+    without_best: returns.length > 1 ? round(net - Math.max(...returns)) : null };
+}
+
 export interface Summary {
+  budget_replay?: ReturnType<typeof budgetReplay>;
   source: string;
   generated_at: string | null;
   age_days: number | null;
@@ -361,6 +411,7 @@ export function summarize(raw: unknown, now = Date.now()): Summary {
     ...ageFields(generated, now),
     window: { start: str(w.start) || null, end: str(w.end) || null, trading_days: trading },
     headline: headline(loose, strict, summary.validated === true, trading),
+    budget_replay: budgetReplay(d),
     every_signal: loose,
     strict_rules: strict,
     model: { status: str(obj(d.model).status) || null, verdict: str(obj(d.model).verdict) || null },

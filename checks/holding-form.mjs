@@ -16,7 +16,9 @@ const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(
 const { holdingFormHtml, holdingPayload } = new Function('esc',
   `${source.slice(start, end)}; return { holdingFormHtml, holdingPayload };`)(esc);
 
-const NOW = Date.parse('2026-12-11T20:00:00Z');
+// The form's datetime-local field is read in the browser's own time zone, so
+// "now" is too. A fixed UTC instant failed this check west of UTC.
+const NOW = new Date('2026-12-11T20:00').getTime();
 const good = { quantity: '2', average_cost: '512.40', observed_at: '2026-12-11T14:55', observed_source: 'Robinhood app' };
 
 test('the button opens the evidence form instead of posting record_kind alone', () => {

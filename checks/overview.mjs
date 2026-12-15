@@ -240,8 +240,8 @@ test('the account total sits near the top, and nothing hides behind one catch-al
   // 1262px of a 3649px page. What remains is the order that matters.
   // Since the Now redesign (#817-#823) the deck lives in the folded "more" block,
   // which renders after the visible body. Either way the balance comes first.
-  const body = appJsSource.slice(appJsSource.indexOf('<div class="v2 command-view">'));
-  const needs = body.indexOf('${needed}'), hero = body.indexOf('${hero}'), now = body.indexOf('${nowPanel()}');
+  const body = appJsSource.slice(appJsSource.indexOf('<div class="v2 command-view'));
+  const needs = body.indexOf('${needed}'), hero = body.indexOf('${hero}'), now = body.indexOf('${scanFeed()}');
   assert.ok(needs > -1 && hero > needs, 'what needs Casey comes before his balance');
   assert.ok(now > hero, 'Casey should not scroll past the scanner to reach his balance');
   assert.doesNotMatch(body.slice(0, body.indexOf('</div>`;')), /workspaceDeck|const more/, 'no single catch-all fold hides the rest of the hub');

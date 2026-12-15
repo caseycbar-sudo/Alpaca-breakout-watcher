@@ -25,6 +25,7 @@ import { getPolicy } from "./policy";
 import { handleMcp } from "./mcp";
 import * as pages from "./pages";
 import * as tasks from "./tasks";
+import * as status from "./status";
 import { type Actor, type Env, HubError, SCOPES, SCOPE_WORDS, json , ownerOnly } from "./util";
 
 interface HubEnv extends assistant.AssistantEnv {
@@ -101,7 +102,7 @@ function redirect(to: string, cookie?: string): Response {
   return new Response(null, { status: 303, headers });
 }
 
-const STATIC = new Set(["/app.css", "/app.js", "/research-desk.js", "/favicon.svg"]);
+const STATIC = new Set(["/app.css", "/app.js", "/research-desk.js", "/favicon.svg", "/vendor/lightweight-charts.js", "/vendor/lightweight-charts.LICENSE.txt"]);
 
 async function defaultFetch(request: Request, env: HubEnv, ctx: ExecutionContext): Promise<Response> {
   const url = new URL(request.url);
@@ -319,7 +320,7 @@ async function apiRoute(request: Request, env: HubEnv, url: URL, ctx: ExecutionC
   }
 
   if (path === "/api/state" && method === "GET") {
-    const [board, chat, open, answered, plans, rules, links, seen, lab, scan, headlines, filings, macroCalendar, disclosed] = await Promise.all([
+    const [board, chat, open, answered, plans, rules, links, seen, lab, scan, headlines, filings, macroCalendar, disclosed, team] = await Promise.all([
       db.buildBoard(env),
       db.readChat(env, owner, { limit: 40, mark_read: false }),
       db.listDecisions(env, owner, { status: "open" }),
@@ -334,6 +335,7 @@ async function apiRoute(request: Request, env: HubEnv, url: URL, ctx: ExecutionC
       edgar.view(env).catch(() => null),
       calendar.current(env).catch(() => null),
       disclosures.view(env).catch(() => null),
+      status.listStatus(env).catch(() => null),
     ]);
     if (disclosures.livePollAllowed(env)) ctx.waitUntil(disclosures.poll(env, Date.now()).then(() => undefined, () => undefined));
     return json({
@@ -354,6 +356,7 @@ async function apiRoute(request: Request, env: HubEnv, url: URL, ctx: ExecutionC
       scan_runner: await db.getSetting(env, runner.RUNNER_SETTING).then((v) => (v ? JSON.parse(v) : null), () => null),
       news: headlines,
       filings,
+      team_status: team,
       disclosures: disclosed,
       calendar: macroCalendar,
       research: lab && lab.summary ? { ...lab.summary, read_at: lab.fetched_at, problem: lab.problem ?? null } : { unavailable: lab?.problem ?? "The lab's results have not been read yet." },

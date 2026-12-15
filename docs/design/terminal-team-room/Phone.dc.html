@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Driftline on a phone: terminal</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#4fb6ff}a:hover{color:#8fd3ff}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; position: relative; overflow: hidden; background: radial-gradient(500px 300px at 90% -5%, #12558a, transparent 60%), #061d33; color: #eaf6ff; font-family: Inter, system-ui, sans-serif; font-size: 14px; display: flex; flex-direction: column">
+<header style="display: flex; align-items: center; gap: 10px; padding: 18px 18px 12px">
+<div style="width: 30px; height: 30px; border-radius: 9px; background: linear-gradient(135deg, #2f7dff, #33e0a1)"></div>
+<h1 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 19px">Driftline</h1>
+<span style="margin-left: auto; display: flex; align-items: center; gap: 6px; font-size: 12px; color: #b6d6ec"><span style="width: 8px; height: 8px; border-radius: 50%; background: #33e0a1"></span>Open</span>
+<span style="font-weight: 700">$207.79</span>
+</header>
+
+<a href="#" style="margin: 0 14px 12px; padding: 12px 14px; border-radius: 14px; background: linear-gradient(135deg, #8a5a12, #6b3f0c); border: 1px solid #f5c451; color: #ffe9b8; text-decoration: none; display: flex; align-items: center; gap: 10px"><b style="color: #fff">Needs you:</b> a plan to read</a>
+
+<div style="margin: 0 14px; padding: 16px; border-radius: 18px; background: linear-gradient(170deg, #134c78, #0c3355); border: 1px solid #2a6c99; box-shadow: 0 14px 34px #020f2299">
+<div style="display: flex; align-items: baseline; gap: 10px">
+<h2 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 24px">SPY</h2>
+<span style="font-size: 22px; font-weight: 700">$736.48</span>
+<span style="margin-left: auto; color: #33e0a1; font-weight: 700">+0.49%</span>
+</div>
+<svg viewBox="0 0 340 150" style="width: 100%; height: 150px; margin-top: 8px" role="img" aria-label="Sample SPY price line crossing above its breakout level">
+<line x1="0" y1="74" x2="340" y2="74" stroke="#f5c451" stroke-dasharray="5 5" stroke-width="1.5"></line>
+<path d="M0 110 L30 104 L60 112 L90 96 L120 90 L150 94 L180 78 L210 70 L240 66 L270 56 L300 52 L340 40" fill="none" stroke="#4fb6ff" stroke-width="3"></path>
+<circle cx="190" cy="74" r="6" fill="#f5c451" stroke="#061d33" stroke-width="3"></circle>
+</svg>
+<p style="margin: 4px 0 0; font-size: 13px; color: #ffe9b8">Crossed its breakout level at 10:42. Watch only.</p>
+</div>
+
+<h2 style="margin: 16px 18px 8px; font-size: 14px; color: #9cc3dd; font-weight: 600">Watchlist</h2>
+<div style="margin: 0 14px; display: grid; gap: 8px">
+<sc-for list="{{watch}}" as="w" hint-placeholder-count="4">
+<button type="button" style="display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-radius: 14px; border: 1px solid #23628f; background: #0f3a5e; color: #eaf6ff; font: inherit; text-align: left">
+<b style="width: 52px">{{w.sym}}</b>
+<svg viewBox="0 0 120 24" width="96" height="22" aria-hidden="true"><polyline points="{{w.spark}}" fill="none" stroke="{{w.color}}" stroke-width="2"></polyline></svg>
+<span style="margin-left: auto; text-align: right"><b>{{w.price}}</b><br><span style="color: {{w.color}}; font-size: 12px; font-weight: 600">{{w.pct}}</span></span>
+</button>
+</sc-for>
+</div>
+
+<nav style="position: absolute; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 8px 8px 22px; background: #072a48f2; border-top: 1px solid #23628f">
+<a href="#" style="min-height: 44px; display: flex; align-items: center; justify-content: center; border-radius: 12px; background: linear-gradient(160deg, #1f6fb8, #14967f); color: #fff; text-decoration: none; font-weight: 600">Terminal</a>
+<a href="PhoneTeam.dc.html" style="min-height: 44px; display: flex; align-items: center; justify-content: center; color: #b6d6ec; text-decoration: none; font-weight: 600">Team</a>
+<a href="#" style="min-height: 44px; display: flex; align-items: center; justify-content: center; color: #b6d6ec; text-decoration: none; font-weight: 600">Lab</a>
+<a href="#" style="min-height: 44px; display: flex; align-items: center; justify-content: center; color: #b6d6ec; text-decoration: none; font-weight: 600">Rules</a>
+</nav>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() {
+const up = '#33e0a1', down = '#ff9f5a';
+return { watch: [
+{ sym: 'QQQ', price: '$662.59', pct: '+0.67%', color: up, spark: '0,20 20,18 40,14 60,15 80,10 100,9 120,6' },
+{ sym: 'IWM', price: '$228.10', pct: '-0.31%', color: down, spark: '0,6 20,8 40,7 60,12 80,14 100,13 120,17' },
+{ sym: 'DIA', price: '$448.22', pct: '+0.12%', color: up, spark: '0,14 20,12 40,15 60,11 80,12 100,10 120,9' },
+{ sym: 'NVDA', price: '$152.45', pct: '-1.20%', color: down, spark: '0,4 20,7 40,9 60,8 80,13 100,15 120,19' }
+] };
+}
+}
+</script>
+</body>
+</html>
