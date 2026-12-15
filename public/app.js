@@ -1842,6 +1842,19 @@
       </section>`;
   }
 
+  function budgetCard(replay) {
+    if (!replay) return '<p class="sub">$40 replay unavailable until the held-out ledger reconciles with the lab totals.</p>';
+    const sensitivity = replay.trades > 1
+      ? `Excluding the best day, ${esc(money(replay.without_best))}. Excluding the worst, ${esc(money(replay.without_worst))}.`
+      : "";
+    return `<section class="v2-card">
+      <h3>$40 historical replay · ${esc(replay.start)} to ${esc(replay.end)}</h3>
+      <p class="lead">${replay.trades ? esc(money(replay.net)) + " net" : "No affordable entries"} · ${esc(replay.wins)} wins in ${esc(replay.trades)} trades</p>
+      <p>${sensitivity}</p>
+      <p class="sub">First affordable learning signal each day from ${esc(replay.signals)} held-out signals. Ties go alphabetically. Whole shares, modeled lab fills and exits, plus 1¢ per side. This uses the lab’s exit rules. Today’s simulation uses a separate 5% target. Historical results can reflect how the stocks were selected.</p>
+    </section>`;
+  }
+
   function renderResearch() {
     const r = S.research;
     const desk = notebookPanel(true) + (globalThis.HubResearchDesk?.render({...S, policy: researchPolicy}, researchSymbol, researchCategory) || "");
@@ -1855,6 +1868,7 @@
     return desk + radarPanel() + `<section class="section"><h2>Your breakout lab</h2>
         <p class="sub">What your own rules actually did, replayed over past market days. This is where a trade idea gets checked against evidence instead of opinion.</p>
         <p class="lead">${esc(r.headline)}</p>
+        ${budgetCard(r.budget_replay)}
         ${r.stale ? `<p class="banner">The lab last ran ${esc(age)}. These findings are getting old, so the market it studied may not be the one you are trading.</p>` : ""}
         <p class="meta">Lab run ${esc(age)}${r.window?.start ? `, covering ${esc(r.window.start)} to ${esc(r.window.end)}` : ""}${r.window?.trading_days ? ` (${r.window.trading_days} trading days)` : ""}.</p>
         <div class="actions"><button type="button" class="btn" id="lab-refresh">Read the lab again</button></div>
