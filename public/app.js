@@ -10,7 +10,7 @@
 
   const $ = (sel, root = document) => root.querySelector(sel);
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-  const TABS = ["today", "jobs", "chat", "trades", "more", "research", "rules", "ais"];
+  const TABS = ["today", "lab", "jobs", "chat", "trades", "more", "research", "rules", "ais"];
 
   let S = null; // latest state from the server
   let TICKS = null, TICKS_AT = 0; const TICK_HIST = {}; // 15-second market data, see pollTicks
@@ -605,9 +605,91 @@
   function newsRow(item) {
     const at = zonedMs(item.published_at);
     const seconds = at === null ? null : Math.max(0, Math.floor((S.server_time - at) / 1000));
-    return `<article class="news-item"><div><b>${esc((item.symbols || []).join(", "))}</b>
+    const hit = keywordHit(item.headline);
+    return `<article class="news-item${hit ? " news-hit" : ""}"><div><b>${esc((item.symbols || []).join(", "))}</b>
       <a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">${esc(item.headline)}</a></div>
-      <p><span class="age" data-news-at="${esc(item.published_at)}">${esc(sinceWords(seconds))}</span> · ${esc(item.source)}</p></article>`;
+      <p><span class="age" data-news-at="${esc(item.published_at)}">${esc(sinceWords(seconds))}</span> · ${esc(item.source)}${hit ? ` · <mark class="kw">${esc(hit)}</mark>` : ""}</p></article>`;
+  }
+
+  // ------------------------------------------------ master build: market strip
+  // Casey sent fifteen trading videos on Dec 14 and asked for one build from them.
+  // This strip is three of their ideas: Treyding Stocks' small-cap heat gauge, the
+  // market regime from TraderMonty's trading skills, and Trader Drysdale's "engage,
+  // wait or stand down" around scheduled reports. All three describe the market;
+  // none of them is a reason to trade, and the strip says so.
+  function keywordList() {
+    return Array.isArray(S.news_keywords) ? S.news_keywords.filter((w) => typeof w === "string" && w) : [];
+  }
+  function keywordHit(text) {
+    const lower = String(text || "").toLowerCase();
+    return keywordList().find((w) => lower.includes(String(w).toLowerCase())) || null;
+  }
+  function heatWords(score) {
+    if (typeof score !== "number") return "Not posted yet";
+    return score < 25 ? "Cold" : score < 50 ? "Mild" : score < 75 ? "Warm" : "Hot";
+  }
+  function heatSpark(history) {
+    const pts = (history || []).map((d) => d.heat).filter((v) => typeof v === "number");
+    if (pts.length < 2) return "";
+    const step = 100 / (pts.length - 1);
+    const line = pts.map((v, i) => `${Math.round(i * step)},${Math.round(22 - (v / 100) * 20)}`).join(" ");
+    return `<svg class="heat-spark" viewBox="0 0 100 24" role="img" aria-label="Heat over the last ${pts.length} trading days"><polyline points="${line}"></polyline></svg>`;
+  }
+  function marketStrip() {
+    const m = S.market;
+    if (!m) return "";
+    const sd = m.stand_down || null;
+    const today = m.today || null;
+    const regime = today?.regime || null;
+    const regimeWords = { uptrend: "Trending up", downtrend: "Trending down", choppy: "Choppy" }[regime] || "Not posted yet";
+    const score = typeof today?.heat === "number" ? today.heat : null;
+    const bar = score === null ? 0 : Math.max(2, score);
+    const standDown = sd && sd.active
+      ? `<div class="stand-down on" role="status"><b>Stand down until ${esc(sd.until || "the report settles")}</b><p>${esc(sd.reason)}</p>${sd.event?.url ? `<a href="${esc(sd.event.url)}" target="_blank" rel="noopener noreferrer">The official release</a>` : ""}</div>`
+      : sd && sd.event ? `<p class="stand-down next">${esc(sd.reason)}</p>` : "";
+    return `<section class="v2-card market-strip" id="market-strip" aria-label="The market today">
+      ${standDown}
+      <div class="ms-row">
+        <div class="ms-cell"><span class="ms-label">Market</span><b class="ms-regime" data-regime="${esc(regime || "none")}">${esc(regimeWords)}</b>
+          <small>${esc(today?.regime_detail || "SPY and QQQ against their 20 and 50-day averages")}</small></div>
+        <div class="ms-cell"><span class="ms-label">Small-cap heat</span>
+          <b>${score === null ? "Not posted yet" : `${esc(heatWords(score))} · ${esc(String(score))}`}</b>
+          <svg class="heat-bar" viewBox="0 0 100 8" preserveAspectRatio="none" role="img" aria-label="Heat ${score === null ? "unknown" : `${score} of 100`}"><rect class="heat-track" x="0" y="0" width="100" height="8" rx="4"></rect><rect class="heat-fill" data-heat="${esc(heatWords(score).toLowerCase())}" x="0" y="0" width="${bar}" height="8" rx="4"></rect></svg>
+          <small>${today && typeof today.up_10 === "number" ? `${esc(count(today.up_10, "stock", "stocks"))} up 10% or more of ${esc(String(today.evaluated ?? "?"))} checked` : "Posted with each scan during market hours"}</small>
+          ${heatSpark(m.history)}</div>
+      </div>
+      <p class="fine">These describe the market. They are not a reason to trade. The lab is testing whether hot or trending days actually change results (job #37).</p>
+    </section>`;
+  }
+  // Named alerts: many simple scans instead of one fifteen-gate pass (Ross Cameron's
+  // scanner walkthrough). "Seen in N scans" is the repeat-hit count: a stock that
+  // keeps hitting is moving hard, which is all it means. Most still fade.
+  function alertsCard() {
+    const m = S.market;
+    const stocks = m?.stocks || [];
+    const head = `<h2>Alerts today</h2><p class="sub">Each alert is one simple scan, like a squeeze or a gap. It is not a pick. A stock that keeps showing up is moving hard, and most still fade.</p>`;
+    if (!m || !Array.isArray(m.stocks)) {
+      return `<section class="term-card alerts-card" id="alerts">${head}<p class="quiet">The watcher has not posted named alerts yet. They arrive with its scans during market hours.</p></section>`;
+    }
+    if (!stocks.length) {
+      return `<section class="term-card alerts-card" id="alerts">${head}<p class="quiet">No alerts so far today. Quiet days are normal.</p></section>`;
+    }
+    const rows = stocks.slice(0, 12).map((st) => {
+      const move = typeof st.day_move_pct === "number" ? `${st.day_move_pct >= 0 ? "+" : ""}${st.day_move_pct.toFixed(1)}%` : "";
+      const chips = st.alerts.map((a) => `<span class="al-chip" title="${esc(a.detail || a.label)}">${esc(a.label)}<i>${esc(String(a.hits))}</i></span>`).join("");
+      return `<li class="al-row${st.fresh ? " fresh" : ""}">
+        <div class="al-head"><b>${esc(st.symbol)}</b><span class="num">${typeof st.last_price === "number" ? esc(money(st.last_price)) : ""}</span><span class="num al-move">${esc(move)}</span>
+          <span class="al-seen">${esc(count(st.hits, "scan", "scans"))}${st.fresh ? " · now" : ""}</span></div>
+        <div class="al-chips">${chips}</div></li>`;
+    }).join("");
+    return `<section class="term-card alerts-card" id="alerts">${head}<ul class="al-list">${rows}</ul>
+      <p class="fine">Numbers on each tag are how many scans it showed up in today. Alerts are observations from the watcher, never a reason to trade.</p></section>`;
+  }
+  function keywordForm() {
+    const words = keywordList();
+    return `<form class="kw-form" id="kw-form"><label for="kw-input">Highlight headlines with these words</label>
+      <div class="kw-row"><input id="kw-input" name="words" value="${esc(words.join(", "))}" placeholder="FDA, contract, AI" autocomplete="off"><button type="submit" class="btn small">Save</button></div>
+      <p class="fine">Comma separated, up to 12. Display only: nothing filters or trades on them.</p></form>`;
   }
 
   function calendarPanel() {
@@ -1117,7 +1199,7 @@
     const fold = (id, title, note, body) => body
       ? `<details class="v2-card home-fold" id="${id}"><summary><span>${title}</span>${note ? `<small>${note}</small>` : ""}</summary>${body}</details>` : "";
     const newsCount = feed?.items?.length || 0;
-    const news = fold("home-news", "News touching your radar", !feed ? "unavailable" : feed.stale ? "may be old" : newsCount ? count(newsCount, "headline", "headlines") : "none", newsPanel);
+    const news = fold("home-news", "News touching your radar", !feed ? "unavailable" : feed.stale ? "may be old" : newsCount ? count(newsCount, "headline", "headlines") : "none", newsPanel + keywordForm());
     const calendar = fold("home-calendar", "Economic calendar", S.calendar ? (S.calendar.stale ? "may be old" : count((S.calendar.events || []).length, "event", "events")) : "unavailable", macroPanel);
     const filingsHtml = filingsPanel();
     const filings = fold("home-filings", "SEC filings", S.filings ? count((S.filings.items || []).length, "filing", "filings") : "", filingsHtml);
@@ -1130,6 +1212,7 @@
       ${alert}
       ${needed}
       ${flagList}
+      ${marketStrip()}
       ${glanceGrid()}
       <div class="term-grid">
       <section class="term-col" aria-label="Watchlist">
@@ -1140,6 +1223,7 @@
       </section>
       <section class="term-col" id="now" aria-label="Chart and scanner feed">
       ${chartCard()}
+      ${alertsCard()}
       ${scanFeed()}
       <section class="v2-card">
         <h2>Trade simulation</h2>
@@ -1177,7 +1261,7 @@
       ${tile("jobs", "▤", "Jobs", `${(c.review || 0)} to review`, `${c.in_progress || 0} in progress · ${c.blocked || 0} blocked${signed ? ` · ${signed} ready to close` : ""}`, signed || c.blocked)}
       ${tile("trades", "↗", "Plans", waiting ? `${waiting} for you` : `${plans.length} total`, waiting ? "Reviewed and waiting for your OK" : toReview ? `${toReview} waiting for an AI review` : "Nothing waiting on you", waiting)}
       ${tile("chat", "◌", "Chat", S.unread ? `${S.unread} new` : "Up to date", last ? `${esc(last.author_name)}, ${esc(ago(last.created_at))}` : "No messages yet", S.unread)}
-      ${tile("research", "◴", "Research", nb ? count(nb.experiments.length, "test", "tests") : "Lab", nb?.lessons?.length ? `${count(nb.lessons.length, "lesson", "lessons")} learned` : "What the lab found")}
+      ${tile("lab", "⚗", "Lab", nb ? count(nb.experiments.length, "test", "tests") : "Lab", nb?.lessons?.length ? `${count(nb.lessons.length, "lesson", "lessons")} learned` : "What the lab found")}
       ${tile("rules", "☷", "Rules", `Version ${esc(String(S.board.rules.version))}`, `${esc(money(S.board.rules.max_per_trade))} most per trade`)}
       ${tile("ais", "◎", "Team", `${conn.length} of 3 AIs`, conn.length ? `Last seen ${esc(ago(Math.max(...conn.map((x) => x.last_seen))))}` : "None checked in")}
     </section>`;
@@ -1672,6 +1756,7 @@
         <li class="${approved ? "done" : declined ? "no" : ""}">${approved ? "Approved by you" : declined ? "Declined by you" : "Your approval"}</li>
       </ol>
       ${objected && p.review_comment ? `<p class="banner">Objection: ${esc(p.review_comment)}</p>` : ""}
+      ${gateBlock(p)}
       ${reviewed && p.review_comment ? `<p class="state quiet">Reviewer's note: ${esc(p.review_comment)}</p>` : ""}
       <p class="state">${esc(orderWords(p))}</p>
       ${p.lesson ? `<p class="state"><strong>What we learned:</strong> ${esc(p.lesson)}</p>` : ""}
@@ -1731,6 +1816,112 @@
       but ${bits.join(", and ")}. Read it as history, not as something to act on.</p>`;
   }
 
+  // Pre-trade gate (master build): TraderMonty's discipline gate and drawdown
+  // breaker, Ross Cameron's 2:1, Lil Fish's cost-vs-stop and Drysdale's report
+  // window. The server refuses approval when a blocking check fails; this shows why.
+  function gateBlock(p) {
+    // typeof guard: checks/plan-card.mjs renders planHtml with no S in scope.
+    const g = typeof S !== "undefined" && S ? S.plan_gates?.[p.id] : null;
+    if (!g) return "";
+    const icon = { pass: "✓", warn: "!", fail: "✕", unknown: "?" };
+    return `<div class="gate${g.blocked ? " blocked" : ""}"><p class="gate-head"><b>Before you approve</b> <span>${esc(g.summary)}</span></p>
+      <ul class="gate-list">${g.checks.map((c) => `<li data-state="${esc(c.state)}"><span class="gate-ic" aria-hidden="true">${icon[c.state] || "?"}</span><b>${esc(c.label)}</b> ${esc(c.words)}${c.blocks ? " <em>Blocks approval.</em>" : ""}</li>`).join("")}</ul></div>`;
+  }
+  function breakerBanner() {
+    const gates = Object.values(S.plan_gates || {});
+    const hit = gates.map((g) => g.checks.find((c) => c.id === "breaker" && c.state === "fail")).find(Boolean);
+    const sd = gates.map((g) => g.checks.find((c) => c.id === "stand_down" && c.state === "fail")).find(Boolean);
+    return [hit ? `<p class="banner breaker"><b>Breaker on.</b> ${esc(hit.words)}</p>` : "", sd ? `<p class="banner">${esc(sd.words)}</p>` : ""].join("");
+  }
+  // Daily journal (DaviddTech's account report, TraderMonty's journal and
+  // post-mortem). Only what AIs reported and plans that finished; a day with no
+  // snapshot is not reported, never flat.
+  function journalSection() {
+    const j = S.journal;
+    if (!j) return "";
+    const st = j.stats || {};
+    const signed = (n) => (typeof n === "number" ? `${n >= 0 ? "+" : "-"}${money(Math.abs(n))}` : "–");
+    const days = (j.days || []).slice(0, 10).map((d) => `<li><span>${esc(shortDate(d.day))}</span><b class="num${typeof d.day_change === "number" ? (d.day_change >= 0 ? " up" : " down") : ""}">${typeof d.day_change === "number" ? esc(signed(d.day_change)) : "not reported"}</b><small>${typeof d.total_value === "number" ? `${esc(money(d.total_value))} · ` : ""}reported by ${esc(d.reported_by || "an AI")}</small></li>`).join("");
+    const trades = (j.trades || []).slice(0, 8).map((t) => `<li><b>${esc(t.symbol)}</b> <span class="num${typeof t.result === "number" ? (t.result >= 0 ? " up" : " down") : ""}">${typeof t.result === "number" ? esc(signed(t.result)) : "no result yet"}</span>
+      ${t.lesson ? `<p>${esc(t.lesson)}</p>` : t.needs_post_mortem ? `<p class="quiet">Needs a post-mortem: what was expected, what happened, what to keep.</p>` : ""}</li>`).join("");
+    return `<section class="section journal" id="journal"><h2>Journal</h2>
+      <p class="sub">Built from account snapshots the AIs report and plans that finished. Nothing here is estimated.</p>
+      <div class="plan-counts"><span><b>${esc(String(st.green_days ?? 0))}</b>green days</span><span><b>${esc(String(st.red_days ?? 0))}</b>red days</span><span><b>${esc(String(st.trades ?? 0))}</b>finished trades</span><span><b>${esc(signed(st.net_days))}</b>net, reported days</span></div>
+      ${st.waiting_post_mortem ? `<p class="banner">${esc(count(st.waiting_post_mortem, "finished trade needs", "finished trades need"))} a post-mortem.</p>` : ""}
+      ${days ? `<h3>Days</h3><ul class="j-days">${days}</ul>` : `<p class="quiet">No account snapshots in the last 45 days.</p>`}
+      ${trades ? `<h3>Trades</h3><ul class="j-trades">${trades}</ul>` : ""}
+    </section>`;
+  }
+
+  // ------------------------------------------------------------ lab (master build)
+  // The fifteen videos Casey sent on Dec 14, with what the hub took from each.
+  const VIDEO_NOTES = [
+    { who: "Lil Fish", title: "I Backtested 10,000 Strategies", verdict: "key", took: "Pass rules: beat random, count the tries, cost vs stop, time exit.", lesson: "All 50 common strategy families lost on average. A random strategy beat 99% of them." },
+    { who: "Ross Cameron", title: "Growing a $2k Account to $65,662", verdict: "useful", took: "His 5 pillars and first-pullback entry, to test in the lab (job #37).", lesson: "One hand-picked month from a 20-year pro. He says his results are not typical." },
+    { who: "Ross Cameron", title: "PROVEN 3hr Day Trading Strategy", verdict: "useful", took: "The strict small-account version and the 7-10 a.m. window, tested separately.", lesson: "Cash accounts settle next day, so a small account gets few trades." },
+    { who: "Ross Cameron", title: "Picking Stocks: 5 Step Trick", verdict: "useful", took: "His exit (1-minute MACD turns negative) and the news-timing split.", lesson: "Bots now sell into the exact entry he teaches, a commenter says. The lab checks recent data." },
+    { who: "Ross Cameron", title: "Stock Scanners for Beginners", verdict: "useful", took: "Named alerts with repeat-hit counts on Home.", lesson: "Many loose scans plus a person deciding, not one strict scan." },
+    { who: "Treyding Stocks", title: "My Stock Scanner Will Change Your Life", verdict: "useful", took: "The small-cap heat gauge on Home.", lesson: "A sales pitch. Every win shown was one he did not trade." },
+    { who: "Treyding Stocks", title: "Best Day Trading Setups in Real Time", verdict: "useful", took: "News keyword highlights; replaying past mornings (job #34).", lesson: "Knowing when not to trade matters more than trading." },
+    { who: "Trader Drysdale", title: "Use AI to Trade High-Impact News", verdict: "useful", took: "Stand-down window on report days; news on the chart.", lesson: "Three days of proof from one week." },
+    { who: "Craig Percoco", title: "LIVE DAY TRADING: $22,791 Risking $2k", verdict: "weak", took: "Testing the partial-profit, break-even, trail exit. Fair value gap alert.", lesson: "Crypto with leverage, one hand-picked day. Comments are full of bot scams." },
+    { who: "DaviddTech", title: "My Profitable AI Trading Bot Even Better", verdict: "useful", took: "A required Paper stage and an 'edge is gone' monitor; beat buy-and-hold.", lesson: "He expects 99% of backtest winners to fail live." },
+    { who: "DaviddTech", title: "7 FREE GitHub Repos", verdict: "useful", took: "Daily journal; sizing by risk vs fixed $40.", lesson: "\"LLMs are not made for trading profitably.\"" },
+    { who: "Miles Deutscher", title: "Claude's New Feature Changes AI Trading", verdict: "useful", took: "QuantStats reports; bull vs bear review (job #39); the 'time machine' check.", lesson: "His best result was one stock, the best of 49 tries." },
+    { who: "Miles Deutscher", title: "7 Viral Claude Trading Repos", verdict: "useful", took: "Morning watchlist report (job #38); pre-trade gate and drawdown breaker.", lesson: "Kronos forecasts were right about half the time, a coin flip." },
+    { who: "Samin Yasar", title: "Claude Just Changed the Stock Market", verdict: "weak", took: "Trailing-stop exit test; Alpaca paper account is your call (question #32).", lesson: "Copying politicians is 45 days late. Never paste broker keys into a chat." },
+    { who: "Eric Mueller / \"Phillip Fleischman\"", title: "ETH arbitrage and front-running bots", verdict: "scam", took: "Nothing.", lesson: "Wallet drains: deploy a contract, send it ETH, the ETH goes to the scammer. Fake comments." },
+  ];
+  const STAGE_ORDER = [["idea", "Idea"], ["tested", "Tested"], ["unseen", "Unseen result"], ["paper", "Paper"], ["live", "Small live"]];
+  const PASS_RULES = [
+    ["unseen", "Unseen sample first", "Judged on data it was not built on."],
+    ["beats_random", "Beats random entries", "Same stocks, same times, random buys."],
+    ["beats_buy_hold", "Beats buy-and-hold", "Over the same window."],
+    ["cost_ok", "Costs under 3% of the risk", "Small stops get eaten by costs."],
+    ["tries", "Tries counted", "One winner among many tries can be luck."],
+  ];
+  function passRules(e) {
+    const r = e.result && typeof e.result === "object" ? (e.result.pass_rules || null) : null;
+    return `<ul class="pass-list">${PASS_RULES.map(([k, label]) => {
+      const v = r ? r[k] : undefined;
+      const state = v === true ? "pass" : v === false ? "fail" : typeof v === "number" ? "pass" : "unknown";
+      const words = typeof v === "number" ? `${label}: ${v}` : label;
+      return `<li data-state="${state}">${esc(words)}</li>`;
+    }).join("")}</ul>${r ? "" : `<p class="fine">Not run through the bench yet (job #36).</p>`}`;
+  }
+  function renderLab() {
+    const nb = S.notebook || { experiments: [], lessons: [] };
+    const cols = STAGE_ORDER.map(([stage, label]) => {
+      const cards = nb.experiments.filter((e) => e.stage === stage);
+      return `<div class="pipe-col"><h3>${esc(label)} <span>${cards.length}</span></h3>${cards.length ? cards.map((e) => `<article class="pipe-card">
+        <b>${esc(e.title)}</b><p>${esc(e.result_summary || e.claim)}</p>${passRules(e)}</article>`).join("") : `<p class="quiet">Empty</p>`}</div>`;
+    }).join("");
+    const retired = nb.experiments.filter((e) => e.stage === "retired" || e.stage === "lesson");
+    const build = allJobs().filter((t) => /Master build/.test(t.project || ""));
+    const jobRow = (t) => `<li><button type="button" class="place" data-goto="jobs" data-anchor="job-${esc(String(t.id))}"><b>#${esc(String(t.id))} ${esc(t.title)}</b><small>${esc(t.owner_id || "unassigned")} · ${esc(t.status)}</small></button></li>`;
+    const lessons = (nb.lessons || []).map((l) => `<li>${esc(l.text)}${l.confirmed ? "" : " <small>(not yet confirmed)</small>"}</li>`).join("");
+    return `<section class="section lab-page"><h1 class="page-title">Lab</h1>
+      <p class="sub">Every idea moves left to right. Nothing reaches Paper without passing the rules below, and nothing reaches real money without weeks on Paper.</p>
+      <div class="pipe">${cols}</div>
+      ${retired.length ? `<details class="gloss"><summary>Retired and lessons (${retired.length})</summary><ul>${retired.map((e) => `<li><b>${esc(e.title)}</b>: ${esc(e.retired_reason || e.result_summary || e.claim)}</li>`).join("")}</ul></details>` : ""}
+    </section>
+    <section class="section"><h2>The pass rules</h2>
+      <p class="sub">From Lil Fish's 10,000-strategy test and DaviddTech's "99% fail live". Every result is held to all five.</p>
+      <ul class="rule-cards">${PASS_RULES.map(([, label, why]) => `<li><b>${esc(label)}</b><small>${esc(why)}</small></li>`).join("")}</ul>
+      <p class="fine">Then: weeks on Paper with an "edge is gone" check against the backtest range, and a bull vs bear review by three AIs (job #39) before anything goes near real money.</p>
+    </section>
+    ${lessons ? `<section class="section"><h2>What we have learned</h2><ul class="plain">${lessons}</ul></section>` : ""}
+    <section class="section"><h2>Master build jobs</h2>
+      ${build.length ? `<ul class="plain place-list">${build.map(jobRow).join("")}</ul>` : `<p class="quiet">No master-build jobs found.</p>`}
+      <button type="button" class="btn small" data-tab-link="jobs">All jobs</button>
+    </section>
+    <section class="section" id="video-notes"><h2>Video notes</h2>
+      <p class="sub">The fifteen videos from Dec 14, what each one actually showed, and what the hub took from it.</p>
+      <ul class="video-list">${VIDEO_NOTES.map((v) => `<li data-verdict="${esc(v.verdict)}"><span class="v-tag">${esc({ key: "Key", useful: "Useful", weak: "Weak", scam: "Scam" }[v.verdict])}</span>
+        <b>${esc(v.title)}</b><small>${esc(v.who)}</small><p><strong>Took:</strong> ${esc(v.took)}</p><p class="quiet">${esc(v.lesson)}</p></li>`).join("")}</ul>
+    </section>`;
+  }
+
   function renderTrades() {
     const now = S.server_time || Date.now(), snapshot = S.board?.snapshot;
     const groups = { you: [], review: [], live: [], own: [], past: [] };
@@ -1749,6 +1940,7 @@
       ? `<details class="gloss plan-past"><summary>Finished, declined or out of date (${groups.past.length})</summary><div class="job-rows">${groups.past.map((p) => row(p, false)).join("")}</div></details>` : "";
     return `<section class="section plans-section"><h1 class="page-title">Trade plans</h1>
       <p class="sub">Every idea is written here before anything is bought. Another AI ${term("review", "reviews")} it, then you ${term("approve", "approve")} or decline. Tap a plan to see all of it.</p>
+      ${breakerBanner()}
       ${S.plans.length ? `<div class="plan-counts">
           <span><b>${groups.you.length}</b>for you</span><span><b>${groups.review.length}</b>being reviewed</span><span><b>${groups.live.length}</b>approved or open</span><span><b>${groups.own.length}</b>you own</span></div>
         ${part("you", "Waiting for your OK", "Reviewed by another AI. Approve or decline.", true)}
@@ -1756,7 +1948,8 @@
         ${part("live", "Approved or open", "", false)}
         ${part("own", "Things you already own", "Recorded holdings, not orders placed here.", false)}
         ${past}` : `<div class="empty">No trade plans yet. When one of your AIs has an idea, it shows up here first, with the price to buy at, where to take profit, and where to get out.</div>`}
-    </section>`;
+    </section>
+    ${journalSection()}`;
   }
   const openPlans = new Set();
   // Which shelf a plan sits on. Out-of-date plans go with the finished ones so a
@@ -2274,6 +2467,8 @@
   // anchor is an element id; fold is a Research section title (those fold by title).
   const PLACES = [
     { group: "Home", tab: "today", anchor: "", title: "Home", sub: "What needs you, and a tile for every part of the hub" },
+    { group: "Home", tab: "today", anchor: "market-strip", title: "Market today", sub: "Trend, small-cap heat and any report stand-down" },
+    { group: "Home", tab: "today", anchor: "alerts", title: "Alerts today", sub: "Named scanner alerts and how often each stock hit" },
     { group: "Home", tab: "today", anchor: "now", title: "Scanner and prices", sub: "The last scan and 15-second prices" },
     { group: "Home", tab: "today", anchor: "v2-hero", title: "Account value", sub: "Cash, today's change and free slots" },
     { group: "Home", tab: "today", anchor: "home-limits", title: "Your limits", sub: "Slots, most per trade and the daily stop" },
@@ -2281,11 +2476,14 @@
     { group: "Home", tab: "today", anchor: "home-calendar", title: "Economic calendar", sub: "Scheduled reports that move markets" },
     { group: "Home", tab: "today", anchor: "home-disclosures", title: "Disclosed trades", sub: "Congressional filings, and how many days late they are" },
     { group: "Home", tab: "today", anchor: "home-filings", title: "SEC filings", sub: "New filings for symbols you watch" },
+    { group: "Lab", tab: "lab", anchor: "", title: "Lab pipeline", sub: "Every idea from Idea to Small live, with its pass rules" },
+    { group: "Lab", tab: "lab", anchor: "video-notes", title: "Video notes", sub: "The 15 trading videos and what the hub took from each" },
     { group: "Jobs", tab: "jobs", anchor: "", title: "All jobs", sub: "Who is doing what, and what needs review" },
     { group: "Jobs", tab: "jobs", anchor: "job-create", title: "Create a job", sub: "Propose new work for an AI or yourself" },
     { group: "Jobs", tab: "jobs", anchor: "team-work", title: "Team workload", sub: "Each AI's accepted and proposed jobs" },
     { group: "Jobs", tab: "jobs", anchor: "scoreboard", title: "Scoreboard", sub: "Points for checked work, and entries to confirm" },
-    { group: "Plans", tab: "trades", anchor: "", title: "Trade plans", sub: "Ideas, reviews and your approvals" },
+    { group: "Plans", tab: "trades", anchor: "", title: "Trade plans", sub: "Ideas, reviews, the pre-trade gate and your approvals" },
+    { group: "Plans", tab: "trades", anchor: "journal", title: "Journal", sub: "Green and red days, finished trades and post-mortems" },
     { group: "Chat", tab: "chat", anchor: "", title: "Chat", sub: "Talk with ChatGPT, Claude and Grok" },
     { group: "Research", tab: "research", anchor: "notebook", title: "Lab notebook", sub: "Every idea tested and what it taught us" },
     { group: "Research", tab: "research", anchor: "", title: "Research", sub: "Radar, the breakout lab and its findings" },
@@ -2298,7 +2496,7 @@
     { group: "Team", tab: "ais", anchor: "your-signin", title: "Sign-in and passphrase", sub: "Change your passphrase" },
   ];
   const SUB_PAGES = { research: "Research", rules: "Rules", ais: "Team" };
-  const navTab = (t) => (t in SUB_PAGES ? "more" : t);
+  const navTab = (t) => (t === "jobs" ? "lab" : t in SUB_PAGES ? "more" : t);
   const placeButton = (pl) => `<button type="button" class="place" data-goto="${esc(pl.tab)}" data-anchor="${esc(pl.anchor || "")}" data-fold="${esc(pl.fold || "")}">
       <b>${esc(pl.title)}</b><small>${esc(pl.sub)}</small></button>`;
 
@@ -2353,18 +2551,19 @@
     $("#find-q").focus();
   }
 
-  const RENDER = { more: renderMore, jobs: renderJobs, today: renderToday, chat: renderChat, trades: renderTrades, research: renderResearch, rules: renderRules, ais: renderAis };
+  const RENDER = { more: renderMore, lab: renderLab, jobs: renderJobs, today: renderToday, chat: renderChat, trades: renderTrades, research: renderResearch, rules: renderRules, ais: renderAis };
 
   function sliceKey() {
     if (!S) return "";
     const minute = Math.floor(S.server_time / 60000);
     const slices = {
       jobs: [S.jobs, S.scoreboard, extraJobs, jobOwner, jobStatus, jobsCursor, minute],
-      today: [S.jobs, S.chat?.messages, S.board, S.decisions.open, S.plans.filter((p) => p.review_state === "reviewed"), S.connections, S.radar, S.notebook, S.team_status, S.news, S.calendar, S.disclosures, S.filings, minute],
+      today: [S.jobs, S.chat?.messages, S.board, S.decisions.open, S.plans.filter((p) => p.review_state === "reviewed"), S.connections, S.radar, S.notebook, S.team_status, S.news, S.calendar, S.disclosures, S.filings, S.market, S.news_keywords, minute],
       chat: [S.chat.messages.map((m) => m.id), olderChat.length, [...expandedMessages]],
-      trades: [S.plans, [...openHistories], Object.keys(historyCache).length, Math.floor(minute / 5)],
+      trades: [S.plans, S.plan_gates, S.journal, [...openHistories], Object.keys(historyCache).length, Math.floor(minute / 5)],
       research: [S.research, S.notebook, S.radar, S.board?.snapshot?.positions, researchSymbol, researchCategory, Math.floor(minute / 5)],
       rules: [S.rules],
+      lab: [S.notebook, S.jobs, S.research?.read_at, minute],
       more: [],
       ais: [S.connections, S.connector_address, S.helpers, Math.floor(minute / 5)],
     };
@@ -2379,7 +2578,7 @@
       el.textContent = n > 99 ? "99+" : String(n);
     };
     set("badge-today", need);
-    set("badge-jobs", S ? ((S.jobs?.counts.blocked || 0) + (S.jobs?.counts.review || 0)) : 0);
+    set("badge-lab", S ? ((S.jobs?.counts.blocked || 0) + (S.jobs?.counts.review || 0)) : 0);
     set("badge-chat", tab === "chat" ? 0 : S ? S.unread : 0);
     set("badge-trades", S ? S.plans.filter((p) => p.review_state === "reviewed").length : 0);
     document.querySelectorAll(".tabs button").forEach((b) => (b.dataset.tab === navTab(tab) ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
@@ -2471,7 +2670,7 @@
     const costForm = tab === "research" ? $("#research-cost-form") : null;
     if (costForm) researchCostDraft = Object.fromEntries(new FormData(costForm));
     rememberJobDrafts();
-    view.innerHTML = (["research", "rules", "ais"].includes(tab) ? `<button type="button" class="back-link" data-tab-link="more">‹ Everything in the hub</button>` : "") + RENDER[tab]();
+    view.innerHTML = (["research", "rules", "ais"].includes(tab) ? `<button type="button" class="back-link" data-tab-link="more">‹ Everything in the hub</button>` : tab === "jobs" ? `<button type="button" class="back-link" data-tab-link="lab">‹ Back to the Lab</button>` : "") + RENDER[tab]();
     if (tab === "research") { foldResearch(); researchContents(); }
     restoreJobDrafts();
     if (tab === "research" && researchCostDraft) {
@@ -2765,6 +2964,13 @@
     e.preventDefault();
     const data = Object.fromEntries(new FormData(form));
     const button = form.querySelector('button[type="submit"]');
+    if (form.id === "kw-form") {
+      const words = String(data.words || "").split(",").map((w) => w.trim()).filter(Boolean);
+      button.disabled = true;
+      try { const out = await api("/api/keywords", { words }); S.news_keywords = out.words; toast(out.words.length ? `Highlighting ${out.words.length} word${out.words.length === 1 ? "" : "s"}` : "No highlight words"); render(true); }
+      catch (err) { toast(err.message, true); } finally { button.disabled = false; }
+      return;
+    }
     if (form.id === "research-symbol-form") {
       const value = globalThis.HubResearchDesk.symbol(data.symbol);
       if (String(data.symbol).trim() && !value) return toast("Enter a stock or ETF ticker, using letters, numbers, dots or dashes.", true);
@@ -3005,7 +3211,20 @@
     if (t.breakout_level !== null) LEVEL = SERIES.createPriceLine({ price: t.breakout_level, color: "#f5c451", lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: "breakout" });
     const marks = TERM_EVENTS.filter((e) => e.kind === "cross" && e.text.startsWith(`${t.symbol} `))
       .map((e) => ({ time: Math.floor(Date.parse(e.at) / 1000), position: "aboveBar", color: "#f5c451", shape: "circle", text: "crossed" }))
-      .filter((m) => dedup.some((r) => r.time === m.time)).sort((a, b) => a.time - b.time);
+      .filter((m) => dedup.some((r) => r.time === m.time));
+    // News on the chart (Trader Drysdale's "what happened in this candle"): each
+    // headline for this symbol sits on the last point at or before it was published.
+    for (const item of (S.news?.items || [])) {
+      if (!(item.symbols || []).includes(t.symbol)) continue;
+      const at = Date.parse(item.published_at);
+      if (!Number.isFinite(at) || !dedup.length) continue;
+      const sec = Math.floor(at / 1000);
+      if (sec < dedup[0].time || sec > dedup[dedup.length - 1].time + 300) continue;
+      let point = dedup[0];
+      for (const r of dedup) { if (r.time <= sec) point = r; else break; }
+      if (!marks.some((m) => m.time === point.time)) marks.push({ time: point.time, position: "belowBar", color: "#8fd3ff", shape: "arrowUp", text: keywordHit(item.headline) ? "news ★" : "news" });
+    }
+    marks.sort((a, b) => a.time - b.time);
     SERIES.setMarkers(marks);
     if (CHART_SYM !== t.symbol) { CHART.timeScale().fitContent(); CHART_SYM = t.symbol; }
     if (note) note.textContent = bars.length

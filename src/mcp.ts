@@ -15,6 +15,8 @@ import * as research from "./research";
 import * as tasks from "./tasks";
 import * as status from "./status";
 import * as github from "./github";
+import * as market from "./market";
+import * as calendar from "./calendar";
 import * as notebook from "./notebook";
 import * as scoreboard from "./scoreboard";
 import { type Actor, type Env, HubError, SCOPE_WORDS, type Scope } from "./util";
@@ -145,6 +147,19 @@ function createServer() {
           rules: board.rules,
           others_last_seen: seen.filter((s) => s.agent_id !== actor.id).map((s) => ({ name: s.agent_name, at: ISO(s.last_seen), doing: s.last_action })),
           connections: board.connections,
+          market_today: await (async () => {
+            // Master build: named alerts with repeat hits, heat, regime and any
+            // stand-down window. Observations only, never a reason to trade.
+            try {
+              const [v, cal] = await Promise.all([market.view(env), calendar.current(env).catch(() => null)]);
+              return {
+                heat: v.today ? { score: v.today.heat, up_10: v.today.up_10, regime: v.today.regime, regime_detail: v.today.regime_detail } : "Not posted yet today.",
+                stand_down: cal ? market.standDown(cal.events) : "Calendar not available.",
+                alerts: v.stocks.slice(0, 10).map((s: any) => ({ symbol: s.symbol, alerts: s.alerts.map((a: any) => `${a.label} (${a.hits} scans)`) })),
+                note: "Named alerts are single simple scans, not candidates. The strict gates and the lab decide what has evidence.",
+              };
+            } catch { return "Market strip unavailable."; }
+          })(),
           github: { ...gh, rule: "Check this, or GitHub itself, before answering about code, tests, runs or results. Name the commit or run you checked." },
           next: unread > 0 ? "Call read_chat to read what you missed." : "Nothing unread. Check board_flags and waiting_on_you.",
         };

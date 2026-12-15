@@ -10,6 +10,9 @@
 import { AuthorizationError, CimdFetchError, OAuthProvider } from "@cloudflare/workers-oauth-provider";
 import * as assistant from "./assistant";
 import * as calendar from "./calendar";
+import * as market from "./market";
+import * as gate from "./gate";
+import * as journal from "./journal";
 import * as auth from "./auth";
 import * as db from "./db";
 import * as edgar from "./edgar";
@@ -27,6 +30,28 @@ import * as pages from "./pages";
 import * as tasks from "./tasks";
 import * as status from "./status";
 import { type Actor, type Env, HubError, SCOPES, SCOPE_WORDS, json , ownerOnly } from "./util";
+
+// Master build: everything the pre-trade gate needs, read once.
+const KEYWORDS_SETTING = "news_keywords";
+async function gateContext(env: Env, board: Awaited<ReturnType<typeof db.buildBoard>>, cal: Awaited<ReturnType<typeof calendar.current>> | null, now = Date.now()) {
+  const snap: any = board.snapshot;
+  return {
+    max_per_trade: board.rules.max_per_trade, daily_trigger: board.rules.daily_trigger, slots_left: board.rules.slots_left,
+    day_change: snap && typeof snap.day_change === "number" ? snap.day_change : null,
+    observed_at: snap && typeof snap.observed_at === "number" ? snap.observed_at : null,
+    stand_down: cal ? market.standDown(cal.events, now) : null, now,
+  };
+}
+function plansGates(plans: any[], ctx: gate.GateContext) {
+  const out: Record<string, ReturnType<typeof gate.planGate>> = {};
+  for (const p of plans) {
+    if (p.record_kind === "existing_holding") continue;
+    if (!["draft", "reviewed", "objected"].includes(p.review_state)) continue;
+    out[p.id] = gate.planGate(p, ctx);
+  }
+  return out;
+}
+
 
 interface HubEnv extends assistant.AssistantEnv {
   ASSETS: Fetcher;
@@ -338,6 +363,12 @@ async function apiRoute(request: Request, env: HubEnv, url: URL, ctx: ExecutionC
       status.listStatus(env).catch(() => null),
     ]);
     if (disclosures.livePollAllowed(env)) ctx.waitUntil(disclosures.poll(env, Date.now()).then(() => undefined, () => undefined));
+    const gctx = await gateContext(env, board, macroCalendar);
+    const [marketView, journalView, keywords] = await Promise.all([
+      market.view(env).catch(() => null),
+      journal.view(env).catch(() => null),
+      db.getSetting(env, KEYWORDS_SETTING).then((v) => { try { return v ? JSON.parse(v) : []; } catch { return []; } }, () => []),
+    ]);
     return json({
       server_time: Date.now(),
       connector_address: `${url.origin}/mcp`,
@@ -359,6 +390,10 @@ async function apiRoute(request: Request, env: HubEnv, url: URL, ctx: ExecutionC
       team_status: team,
       disclosures: disclosed,
       calendar: macroCalendar,
+      market: marketView ? { ...marketView, stand_down: gctx.stand_down } : (gctx.stand_down ? { stand_down: gctx.stand_down } : null),
+      plan_gates: plansGates(plans.plans, gctx),
+      journal: journalView,
+      news_keywords: keywords,
       research: lab && lab.summary ? { ...lab.summary, read_at: lab.fetched_at, problem: lab.problem ?? null } : { unavailable: lab?.problem ?? "The lab's results have not been read yet." },
       jobs: await tasks.listTasks(env, owner, { status: "all", limit: 100 }),
     });
@@ -425,7 +460,29 @@ async function apiRoute(request: Request, env: HubEnv, url: URL, ctx: ExecutionC
   m = path.match(/^\/api\/plans\/([^/]+)$/);
   if (m && method === "GET") return json(await db.getPlan(env, owner, decodeURIComponent(m[1])));
   m = path.match(/^\/api\/plans\/([^/]+)\/(approve|decline)$/);
-  if (m && method === "POST") return json(await db.decidePlan(env, owner, decodeURIComponent(m[1]), m[2] === "approve"));
+  if (m && method === "POST") {
+    if (m[2] === "approve") {
+      // Pre-trade gate: the drawdown breaker, an open report window, an oversize plan,
+      // a missing stop or no free slot refuses approval. Declining is never blocked.
+      const { plan } = await db.getPlan(env, owner, decodeURIComponent(m[1]));
+      if ((plan as any).record_kind !== "existing_holding") {
+        const [board, cal] = await Promise.all([db.buildBoard(env), calendar.current(env).catch(() => null)]);
+        const result = gate.planGate(plan as any, await gateContext(env, board, cal));
+        if (result.blocked) throw new HubError(409, "gate_blocked", `Not approved. ${result.summary} ${result.checks.filter((c) => c.blocks).map((c) => c.words).join(" ")}`);
+      }
+    }
+    return json(await db.decidePlan(env, owner, decodeURIComponent(m[1]), m[2] === "approve"));
+  }
+  if (path === "/api/keywords" && method === "POST") {
+    // News words Casey wants highlighted. Display only; nothing filters or trades on them.
+    const body = await readJson(request);
+    const words = (Array.isArray(body.words) ? body.words : [])
+      .map((w: unknown) => (typeof w === "string" ? w.trim().slice(0, 24) : ""))
+      .filter((w: string) => w.length >= 1);
+    const unique = [...new Set(words.map((w: string) => w.toLowerCase()))].slice(0, 12);
+    await db.setSetting(env, KEYWORDS_SETTING, JSON.stringify(unique));
+    return json({ words: unique });
+  }
   // Changing what kind of record something is belongs to Casey alone, so this is
   // the only door to it. Without it the rule would be unenforceable in practice
   // rather than strict: the AIs cannot do it and he would have had no way either.
