@@ -291,6 +291,13 @@ describe("the AI door", () => {
     const state = (await (await call("/api/state", { headers: asCasey() })).json()) as any;
     const plan = state.plans[0];
     expect((await post(`/api/plans/${plan.id}/approve`, {})).status).toBe(409); // not reviewed yet
+    // Master build: the state carries the pre-trade gate, the journal and the market strip.
+    expect(state).toHaveProperty("plan_gates");
+    expect(state).toHaveProperty("journal");
+    expect(Array.isArray(state.news_keywords)).toBe(true)
+    const kw = await post("/api/keywords", { words: [" FDA ", "fda", "contract", 7, ""] });
+    expect(kw.status).toBe(200);
+    expect(((await kw.json()) as any).words).toEqual(["fda", "contract"]);
     expect((await post(`/api/plans/${plan.id}/decline`, {})).status).toBe(200);
     const dump = await call("/api/export", { headers: asCasey() });
     const text = await dump.text();

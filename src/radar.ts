@@ -9,6 +9,7 @@
 // time the honest answer is no, and the panel says so rather than finding something.
 
 import * as db from "./db";
+import * as market from "./market";
 import { type Actor, type Env, HubError, requireScope, safeEqual } from "./util";
 
 export const RADAR_URL = "https://raw.githubusercontent.com/caseycbar-sudo/Alpaca-breakout-watcher/main/docs/data/dashboard.json";
@@ -364,6 +365,12 @@ export async function receive(env: Env & { RADAR_TOKEN?: string }, request: Requ
   }
   const radar = clean(payload, "posted by the watcher");
   await db.setSetting(env, STORE_KEY, JSON.stringify({ stored_at: Date.now(), radar } satisfies Stored));
+  // Named alerts, heat and regime (master build). Best effort: a missing table or a
+  // bad row must never cost the scan itself.
+  try {
+    const p = payload as Record<string, unknown>;
+    await market.record(env, market.cleanAlerts(p?.alerts), market.cleanMarketState(p?.market_state));
+  } catch { /* recorded scans still count */ }
   return radar;
 }
 
