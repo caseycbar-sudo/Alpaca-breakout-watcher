@@ -943,5 +943,20 @@
    "Time of day (ET): 2:00\u20133:30 + Opening gap: flat (\u00b11%)"
   ],
   "run": "study list"
+ },
+ {
+  "generated_at": "2026-12-17T01:47:48.378916+00:00",
+  "tickers": 20,
+  "learning_trades": 1183,
+  "learning_avg_r": -0.3171,
+  "portfolio_trades": 2,
+  "portfolio_win_rate": 50.0,
+  "portfolio_avg_r": 0.5,
+  "model_test_auc": 0.506,
+  "promising": [
+   "Move vs. prior close: 15%+"
+  ],
+  "avoid": [],
+  "run": "study list"
  }
 ]
