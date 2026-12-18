@@ -958,5 +958,20 @@
   ],
   "avoid": [],
   "run": "study list"
+ },
+ {
+  "generated_at": "2026-12-18T00:37:48.440815+00:00",
+  "tickers": 20,
+  "learning_trades": 1050,
+  "learning_avg_r": -0.2275,
+  "portfolio_trades": 2,
+  "portfolio_win_rate": 50.0,
+  "portfolio_avg_r": 0.5,
+  "model_test_auc": 0.45,
+  "promising": [],
+  "avoid": [
+   "Share price: over $100"
+  ],
+  "run": "study list"
  }
 ]
