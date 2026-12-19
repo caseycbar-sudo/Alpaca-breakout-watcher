@@ -973,5 +973,24 @@
    "Share price: over $100"
   ],
   "run": "study list"
+ },
+ {
+  "generated_at": "2026-12-19T00:31:32.501724+00:00",
+  "tickers": 20,
+  "learning_trades": 1114,
+  "learning_avg_r": -0.2597,
+  "portfolio_trades": 2,
+  "portfolio_win_rate": 50.0,
+  "portfolio_avg_r": 0.5,
+  "model_test_auc": 0.527,
+  "promising": [
+   "Stop distance: 4%+"
+  ],
+  "avoid": [
+   "Share price: over $100",
+   "Stop distance: under 0.5%",
+   "Move vs. prior close: 0\u20132%"
+  ],
+  "run": "study list"
  }
 ]
