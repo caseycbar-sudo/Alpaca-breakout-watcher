@@ -21,9 +21,9 @@ export const STALE_AFTER_MINUTES = 120;
 const MAX_MESSAGE = 8000;
 
 /** Post a note from the hub itself, and hand the same words back to the caller. */
-export async function hubSays(env: Env, body: string): Promise<string> {
-  await env.DB.prepare(`INSERT INTO messages (author_kind, author_id, author_name, body, created_at) VALUES ('system','hub','Hub',?1,?2)`)
-    .bind(body, Date.now())
+export async function hubSays(env: Env, body: string, channel: Channel = "main"): Promise<string> {
+  await env.DB.prepare(`INSERT INTO messages (author_kind, author_id, author_name, body, created_at, channel) VALUES ('system','hub','Hub',?1,?2,?3)`)
+    .bind(body, Date.now(), channel)
     .run();
   return body;
 }
@@ -62,6 +62,26 @@ export async function agentsSeen(env: Env) {
 
 // -------------------------------------------------------------------- chat
 
+/**
+ * The hub has separate chats. "main" is the trading chat, and every message from
+ * before chats existed belongs to it. "game" is Casey's game project, kept apart
+ * so game talk never mixes with trading talk.
+ */
+export const CHANNELS = ["main", "game"] as const;
+export type Channel = (typeof CHANNELS)[number];
+export const CHANNEL_WORDS: Record<Channel, string> = {
+  main: "the trading chat",
+  game: "the game chat (Casey's sandbox MMORPG project)",
+};
+
+/** Missing means the trading chat. Anything else unknown is refused, never guessed. */
+export function parseChannel(v: unknown): Channel {
+  if (v === undefined || v === null || v === "") return "main";
+  const c = String(v).trim().toLowerCase();
+  if ((CHANNELS as readonly string[]).includes(c)) return c as Channel;
+  throw new HubError(400, "bad_channel", `There is no chat called "${String(v).slice(0, 40)}". Use one of: ${CHANNELS.join(", ")}.`);
+}
+
 export interface MessageRow {
   id: number;
   author_kind: string;
@@ -69,49 +89,66 @@ export interface MessageRow {
   author_name: string;
   body: string;
   created_at: number;
+  channel?: string;
 }
 
-export async function postMessage(env: Env, actor: Actor, bodyIn: unknown, idemKey?: unknown): Promise<MessageRow> {
+const MSG_COLS = `id, author_kind, author_id, author_name, body, created_at, channel`;
+
+export async function postMessage(env: Env, actor: Actor, bodyIn: unknown, idemKey?: unknown, channelIn?: unknown): Promise<MessageRow> {
   requireScope(actor, "hub:chat");
+  const channel = parseChannel(channelIn);
   const body = String(bodyIn ?? "").trim();
   if (!body) throw new HubError(400, "empty_message", "The message is empty.");
   if (body.length > MAX_MESSAGE) {
     throw new HubError(400, "message_too_long", `Messages can be at most ${MAX_MESSAGE} characters. This one is ${body.length}.`);
   }
   const idem = textOrNull(idemKey, 200);
-  const key = idem ? `${actor.id}:${idem}` : null;
+  // The key is per chat, so the same key used in two chats posts two messages.
+  const key = idem ? (channel === "main" ? `${actor.id}:${idem}` : `${actor.id}:${channel}:${idem}`) : null;
   if (key) {
-    const existing = await env.DB.prepare(`SELECT * FROM messages WHERE idem_key = ?1`).bind(key).first<MessageRow>();
+    const existing = await env.DB.prepare(`SELECT ${MSG_COLS} FROM messages WHERE idem_key = ?1`).bind(key).first<MessageRow>();
     if (existing) return existing;
   }
   const created = now();
   const res = await env.DB.prepare(
-    `INSERT INTO messages (author_kind, author_id, author_name, body, created_at, idem_key) VALUES (?1,?2,?3,?4,?5,?6)`,
+    `INSERT INTO messages (author_kind, author_id, author_name, body, created_at, idem_key, channel) VALUES (?1,?2,?3,?4,?5,?6,?7)`,
   )
-    .bind(actor.kind, actor.id, actor.name, body, created, key)
+    .bind(actor.kind, actor.id, actor.name, body, created, key, channel)
     .run();
   const id = Number(res.meta.last_row_id);
-  // Posting implies you have seen everything up to your own message.
-  await markRead(env, actor.id, id);
-  await touchAgent(env, actor, "posted in chat");
-  return { id, author_kind: actor.kind, author_id: actor.id, author_name: actor.name, body, created_at: created };
+  // Posting implies you have seen everything up to your own message in that chat.
+  await markRead(env, actor.id, id, channel);
+  await touchAgent(env, actor, channel === "main" ? "posted in chat" : `posted in the ${channel} chat`);
+  return { id, author_kind: actor.kind, author_id: actor.id, author_name: actor.name, body, created_at: created, channel };
 }
 
-export async function markRead(env: Env, readerId: string, lastId: number): Promise<void> {
+export async function markRead(env: Env, readerId: string, lastId: number, channel: Channel = "main"): Promise<void> {
+  if (channel === "main") {
+    await env.DB.prepare(
+      `INSERT INTO read_marks (reader_id, last_read_id, seen_at) VALUES (?1, ?2, ?3)
+       ON CONFLICT(reader_id) DO UPDATE SET last_read_id = MAX(last_read_id, ?2), seen_at = ?3`,
+    )
+      .bind(readerId, lastId, now())
+      .run();
+    return;
+  }
   await env.DB.prepare(
-    `INSERT INTO read_marks (reader_id, last_read_id, seen_at) VALUES (?1, ?2, ?3)
-     ON CONFLICT(reader_id) DO UPDATE SET last_read_id = MAX(last_read_id, ?2), seen_at = ?3`,
+    `INSERT INTO channel_read_marks (reader_id, channel, last_read_id, seen_at) VALUES (?1, ?2, ?3, ?4)
+     ON CONFLICT(reader_id, channel) DO UPDATE SET last_read_id = MAX(last_read_id, ?3), seen_at = ?4`,
   )
-    .bind(readerId, lastId, now())
+    .bind(readerId, channel, lastId, now())
     .run();
 }
 
-export async function unreadCount(env: Env, readerId: string): Promise<number> {
+export async function unreadCount(env: Env, readerId: string, channel: Channel = "main"): Promise<number> {
+  const mark = channel === "main"
+    ? `(SELECT last_read_id FROM read_marks WHERE reader_id = ?1)`
+    : `(SELECT last_read_id FROM channel_read_marks WHERE reader_id = ?1 AND channel = ?2)`;
   const row = await env.DB.prepare(
     `SELECT COUNT(*) AS n FROM messages
-     WHERE id > COALESCE((SELECT last_read_id FROM read_marks WHERE reader_id = ?1), 0) AND author_id != ?1`,
+     WHERE channel = ?2 AND id > COALESCE(${mark}, 0) AND author_id != ?1`,
   )
-    .bind(readerId)
+    .bind(readerId, channel)
     .first<{ n: number }>();
   return row?.n ?? 0;
 }
@@ -124,6 +161,7 @@ export interface ChatPage {
   has_older: boolean;
   has_newer: boolean;
   unread_before_this_read: number;
+  channel: Channel;
 }
 
 /**
@@ -135,33 +173,34 @@ export interface ChatPage {
 export async function readChat(
   env: Env,
   actor: Actor,
-  opts: { after_id?: unknown; before_id?: unknown; limit?: unknown; mark_read?: boolean } = {},
+  opts: { after_id?: unknown; before_id?: unknown; limit?: unknown; mark_read?: boolean; channel?: unknown } = {},
 ): Promise<ChatPage> {
   requireScope(actor, "hub:read");
+  const channel = parseChannel(opts.channel);
   const limit = clampInt(opts.limit, 30, 1, 100);
   const after = numOrNull(opts.after_id);
   const before = numOrNull(opts.before_id);
-  const unreadBefore = await unreadCount(env, actor.id);
+  const unreadBefore = await unreadCount(env, actor.id, channel);
   let rows: MessageRow[];
   if (after !== null) {
     const r = await env.DB.prepare(
-      `SELECT id, author_kind, author_id, author_name, body, created_at FROM messages WHERE id > ?1 ORDER BY id ASC LIMIT ?2`,
+      `SELECT ${MSG_COLS} FROM messages WHERE channel = ?3 AND id > ?1 ORDER BY id ASC LIMIT ?2`,
     )
-      .bind(after, limit + 1)
+      .bind(after, limit + 1, channel)
       .all<MessageRow>();
     rows = r.results;
   } else if (before !== null) {
     const r = await env.DB.prepare(
-      `SELECT id, author_kind, author_id, author_name, body, created_at FROM messages WHERE id < ?1 ORDER BY id DESC LIMIT ?2`,
+      `SELECT ${MSG_COLS} FROM messages WHERE channel = ?3 AND id < ?1 ORDER BY id DESC LIMIT ?2`,
     )
-      .bind(before, limit + 1)
+      .bind(before, limit + 1, channel)
       .all<MessageRow>();
     rows = r.results;
   } else {
     const r = await env.DB.prepare(
-      `SELECT id, author_kind, author_id, author_name, body, created_at FROM messages ORDER BY id DESC LIMIT ?1`,
+      `SELECT ${MSG_COLS} FROM messages WHERE channel = ?2 ORDER BY id DESC LIMIT ?1`,
     )
-      .bind(limit + 1)
+      .bind(limit + 1, channel)
       .all<MessageRow>();
     rows = r.results;
   }
@@ -171,15 +210,15 @@ export async function readChat(
   const newest = rows.length ? rows[rows.length - 1].id : null;
   const oldest = rows.length ? rows[0].id : null;
 
-  const maxRow = await env.DB.prepare(`SELECT MAX(id) AS m, MIN(id) AS n FROM messages`).first<{ m: number | null; n: number | null }>();
+  const maxRow = await env.DB.prepare(`SELECT MAX(id) AS m, MIN(id) AS n FROM messages WHERE channel = ?1`).bind(channel).first<{ m: number | null; n: number | null }>();
   const has_newer = newest !== null && maxRow?.m != null && maxRow.m > newest;
   const has_older = oldest !== null && maxRow?.n != null && maxRow.n < oldest;
 
   if (opts.mark_read !== false && before === null && newest !== null) {
-    await markRead(env, actor.id, newest);
+    await markRead(env, actor.id, newest, channel);
   }
-  await touchAgent(env, actor, "read the chat");
-  return { messages: rows, newest_id: newest, oldest_id: oldest, has_older, has_newer, unread_before_this_read: unreadBefore };
+  await touchAgent(env, actor, channel === "main" ? "read the chat" : `read the ${channel} chat`);
+  return { messages: rows, newest_id: newest, oldest_id: oldest, has_older, has_newer, unread_before_this_read: unreadBefore, channel };
 }
 
 // ------------------------------------------------------------------- rules
@@ -1094,7 +1133,7 @@ export async function exportAll(env: Env, actor: Actor) {
     tasks: await all(`SELECT * FROM tasks ORDER BY id`),
     task_events: await all(`SELECT * FROM task_events ORDER BY id`),
     rules: await all(`SELECT * FROM rules ORDER BY version`),
-    messages: await all(`SELECT id, author_kind, author_id, author_name, body, created_at FROM messages ORDER BY id`),
+    messages: await all(`SELECT id, author_kind, author_id, author_name, body, created_at, channel FROM messages ORDER BY id`),
     plans: await all(`SELECT * FROM plans ORDER BY created_at`),
     plan_events: await all(`SELECT * FROM plan_events ORDER BY id`),
     decisions: await all(`SELECT id, created_at, author_kind, author_id, author_name, question, context, options, status, answer, answered_at FROM decisions ORDER BY id`),

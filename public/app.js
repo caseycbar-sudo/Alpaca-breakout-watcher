@@ -16,6 +16,10 @@
   let TICKS = null, TICKS_AT = 0; const TICK_HIST = {}; // 15-second market data, see pollTicks
   let tab = TABS.includes(sessionStorage.getItem("tab")) ? sessionStorage.getItem("tab") : "today";
   let olderChat = []; // pages loaded with "Show earlier messages"
+  // Two chats: "main" is trading, "game" is Casey's game project. They never mix.
+  let chatChannel = sessionStorage.getItem("chatChannel") === "game" ? "game" : "main";
+  const curChat = () => (chatChannel === "game" ? S.game_chat : S.chat) || { messages: [], has_older: false };
+  const curUnread = () => (chatChannel === "game" ? S.game_unread : S.unread) || 0;
   let hasOlder = false;
   let lastRendered = { key: "", tab: "" };
   let openHistories = new Set();
@@ -1260,7 +1264,7 @@
     return `<section class="glance" aria-label="Everything in the hub">
       ${tile("jobs", "▤", "Jobs", `${(c.review || 0)} to review`, `${c.in_progress || 0} in progress · ${c.blocked || 0} blocked${signed ? ` · ${signed} ready to close` : ""}`, signed || c.blocked)}
       ${tile("trades", "↗", "Plans", waiting ? `${waiting} for you` : `${plans.length} total`, waiting ? "Reviewed and waiting for your OK" : toReview ? `${toReview} waiting for an AI review` : "Nothing waiting on you", waiting)}
-      ${tile("chat", "◌", "Chat", S.unread ? `${S.unread} new` : "Up to date", last ? `${esc(last.author_name)}, ${esc(ago(last.created_at))}` : "No messages yet", S.unread)}
+      ${tile("chat", "◌", "Chat", S.unread ? `${S.unread} new` : S.game_unread ? `${S.game_unread} new in game` : "Up to date", last ? `${esc(last.author_name)}, ${esc(ago(last.created_at))}` : "No messages yet", S.unread)}
       ${tile("lab", "⚗", "Lab", nb ? count(nb.experiments.length, "test", "tests") : "Lab", nb?.lessons?.length ? `${count(nb.lessons.length, "lesson", "lessons")} learned` : "What the lab found")}
       ${tile("rules", "☷", "Rules", `Version ${esc(String(S.board.rules.version))}`, `${esc(money(S.board.rules.max_per_trade))} most per trade`)}
       ${tile("ais", "◎", "Team", `${conn.length} of 3 AIs`, conn.length ? `Last seen ${esc(ago(Math.max(...conn.map((x) => x.last_seen))))}` : "None checked in")}
@@ -1644,29 +1648,34 @@
   function allMessages() {
     const byId = new Map();
     for (const m of olderChat) byId.set(m.id, m);
-    for (const m of S.chat.messages) byId.set(m.id, m);
+    for (const m of curChat().messages) byId.set(m.id, m);
     return [...byId.values()].sort((a, b) => a.id - b.id);
   }
 
   function renderChat() {
     const msgs = allMessages();
-    const older = olderChat.length ? hasOlder : S.chat.has_older;
+    const older = olderChat.length ? hasOlder : curChat().has_older;
+    const chip = (ch, label, n) => `<button type="button" class="chip${chatChannel === ch ? " on" : ""}" data-chat-channel="${ch}" aria-pressed="${chatChannel === ch}">${label}${n && chatChannel !== ch ? `<b>${n > 99 ? "99+" : n}</b>` : ""}</button>`;
+    const game = chatChannel === "game";
     return `<div class="chat" id="chat-list">
+        <div class="chips" role="group" aria-label="Which chat">${chip("main", "Trading", S.unread)}${chip("game", "Game", S.game_unread)}</div>
+        ${game ? `<p class="quiet">Your game project, kept apart from trading. Research and design only until you say to build.</p>` : ""}
         ${older ? `<p class="center"><button type="button" class="btn small" id="load-older">Show earlier messages</button></p>` : ""}
-        ${msgs.length ? msgs.map(messageHtml).join("") : `<div class="empty">No messages yet. Say hello, and your AIs will see it the next time they check in.</div>`}
+        ${msgs.length ? msgs.map(messageHtml).join("") : `<div class="empty">${game ? "No game messages yet. Anything you post here is only about the game." : "No messages yet. Say hello, and your AIs will see it the next time they check in."}</div>`}
       </div>
       <div class="composer"><form id="composer">
-        <textarea name="body" rows="1" placeholder="Message your AIs" aria-label="Message your AIs" maxlength="8000"></textarea>
+        <textarea name="body" rows="1" placeholder="${game ? "Message your AIs about the game" : "Message your AIs"}" aria-label="${game ? "Message your AIs about the game" : "Message your AIs"}" maxlength="8000"></textarea>
         <button class="btn primary" type="submit">Send</button>
       </form></div>`;
   }
 
   async function markChatSeen() {
-    const msgs = S.chat.messages;
-    if (!msgs.length || !S.unread) return;
+    const msgs = curChat().messages;
+    if (!msgs.length || !curUnread()) return;
+    const ch = chatChannel;
     try {
-      await api("/api/chat/seen", { id: msgs[msgs.length - 1].id });
-      S.unread = 0;
+      await api("/api/chat/seen", { id: msgs[msgs.length - 1].id, channel: ch });
+      if (ch === "game") S.game_unread = 0; else S.unread = 0;
       badges();
     } catch { /* tried; the next poll will retry */ }
   }
@@ -2559,7 +2568,7 @@
     const slices = {
       jobs: [S.jobs, S.scoreboard, extraJobs, jobOwner, jobStatus, jobsCursor, minute],
       today: [S.jobs, S.chat?.messages, S.board, S.decisions.open, S.plans.filter((p) => p.review_state === "reviewed"), S.connections, S.radar, S.notebook, S.team_status, S.news, S.calendar, S.disclosures, S.filings, S.market, S.news_keywords, minute],
-      chat: [S.chat.messages.map((m) => m.id), olderChat.length, [...expandedMessages]],
+      chat: [chatChannel, curChat().messages.map((m) => m.id), olderChat.length, [...expandedMessages], S.unread, S.game_unread],
       trades: [S.plans, S.plan_gates, S.journal, [...openHistories], Object.keys(historyCache).length, Math.floor(minute / 5)],
       research: [S.research, S.notebook, S.radar, S.board?.snapshot?.positions, researchSymbol, researchCategory, Math.floor(minute / 5)],
       rules: [S.rules],
@@ -2579,7 +2588,7 @@
     };
     set("badge-today", need);
     set("badge-lab", S ? ((S.jobs?.counts.blocked || 0) + (S.jobs?.counts.review || 0)) : 0);
-    set("badge-chat", tab === "chat" ? 0 : S ? S.unread : 0);
+    set("badge-chat", tab === "chat" ? 0 : S ? (S.unread || 0) + (S.game_unread || 0) : 0);
     set("badge-trades", S ? S.plans.filter((p) => p.review_state === "reviewed").length : 0);
     document.querySelectorAll(".tabs button").forEach((b) => (b.dataset.tab === navTab(tab) ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
     $("#top-note").textContent = S ? "Workspace synced · " + clock(S.server_time) : "Connecting…";
@@ -2915,10 +2924,20 @@
       render(true);
       return window.scrollTo(0, y);
     }
+    if (t.dataset.chatChannel) {
+      const next = t.dataset.chatChannel === "game" ? "game" : "main";
+      if (next === chatChannel) return;
+      chatChannel = next;
+      sessionStorage.setItem("chatChannel", chatChannel);
+      olderChat = []; hasOlder = false;
+      render(true);
+      window.scrollTo(0, document.body.scrollHeight);
+      return;
+    }
     if (t.id === "load-older") {
       const msgs = allMessages();
       try {
-        const page = await api(`/api/chat?before=${msgs[0].id}`);
+        const page = await api(`/api/chat?before=${msgs[0].id}&channel=${chatChannel}`);
         olderChat = olderChat.concat(page.messages);
         hasOlder = page.has_older;
         const before = document.body.scrollHeight;
@@ -3032,7 +3051,7 @@
       if (!body) return;
       button.disabled = true;
       try {
-        await api("/api/chat", { body, idempotency_key: `${Date.now()}-${Math.random().toString(36).slice(2)}` });
+        await api("/api/chat", { body, channel: chatChannel, idempotency_key: `${Date.now()}-${Math.random().toString(36).slice(2)}` });
         form.reset();
         form.querySelector("textarea").style.height = "";
         await refresh(true);

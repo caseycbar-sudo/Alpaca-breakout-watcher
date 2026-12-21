@@ -345,9 +345,10 @@ async function apiRoute(request: Request, env: HubEnv, url: URL, ctx: ExecutionC
   }
 
   if (path === "/api/state" && method === "GET") {
-    const [board, chat, open, answered, plans, rules, links, seen, lab, scan, headlines, filings, macroCalendar, disclosed, team] = await Promise.all([
+    const [board, chat, gameChat, open, answered, plans, rules, links, seen, lab, scan, headlines, filings, macroCalendar, disclosed, team] = await Promise.all([
       db.buildBoard(env),
       db.readChat(env, owner, { limit: 40, mark_read: false }),
+      db.readChat(env, owner, { limit: 40, mark_read: false, channel: "game" }),
       db.listDecisions(env, owner, { status: "open" }),
       db.listDecisions(env, owner, { status: "answered", limit: 10 }),
       db.listPlans(env, owner, { filter: "all", limit: 40 }),
@@ -373,8 +374,10 @@ async function apiRoute(request: Request, env: HubEnv, url: URL, ctx: ExecutionC
       server_time: Date.now(),
       connector_address: `${url.origin}/mcp`,
       unread: await db.unreadCount(env, owner.id),
+      game_unread: await db.unreadCount(env, owner.id, "game"),
       board,
       chat,
+      game_chat: gameChat,
       decisions: { open, answered },
       plans: plans.plans,
       rules: { current: rules[0], history: rules },
@@ -423,12 +426,12 @@ async function apiRoute(request: Request, env: HubEnv, url: URL, ctx: ExecutionC
   if (taskMatch && method === "POST") return json(await tasks.updateTask(env, owner, { ...await readJson(request), id: Number(taskMatch[1]) }));
 
   if (path === "/api/chat" && method === "GET") {
-    return json(await db.readChat(env, owner, { before_id: url.searchParams.get("before"), limit: 40, mark_read: false }));
+    return json(await db.readChat(env, owner, { before_id: url.searchParams.get("before"), limit: 40, mark_read: false, channel: url.searchParams.get("channel") ?? undefined }));
   }
   if (path === "/api/chat" && method === "POST") {
     const body = await readJson(request);
     const before = await env.DB.prepare(`SELECT MAX(id) AS m FROM messages`).first<{ m: number | null }>();
-    const message = await db.postMessage(env, owner, body.body, body.idempotency_key);
+    const message = await db.postMessage(env, owner, body.body, body.idempotency_key, body.channel);
     // Only a genuinely new message from Casey sets anything off; a retried send does not.
     if (message.id > (before?.m ?? 0)) ctx.waitUntil(assistant.onOwnerMessage(env, owner, message));
     return json(message);
@@ -445,7 +448,7 @@ async function apiRoute(request: Request, env: HubEnv, url: URL, ctx: ExecutionC
   if (path === "/api/chat/seen" && method === "POST") {
     const body = await readJson(request);
     const id = Number(body.id);
-    if (Number.isFinite(id) && id > 0) await db.markRead(env, owner.id, Math.trunc(id));
+    if (Number.isFinite(id) && id > 0) await db.markRead(env, owner.id, Math.trunc(id), db.parseChannel(body.channel));
     return json({ ok: true });
   }
 
