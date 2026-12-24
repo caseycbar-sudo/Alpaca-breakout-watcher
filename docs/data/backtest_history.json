@@ -1024,5 +1024,20 @@
    "Stop distance: under 0.5%"
   ],
   "run": "study list"
+ },
+ {
+  "generated_at": "2026-12-24T01:30:15.803894+00:00",
+  "tickers": 20,
+  "learning_trades": 847,
+  "learning_avg_r": -0.2003,
+  "portfolio_trades": 0,
+  "portfolio_win_rate": 0.0,
+  "portfolio_avg_r": 0.0,
+  "model_test_auc": 0.546,
+  "promising": [],
+  "avoid": [
+   "Share price: over $100"
+  ],
+  "run": "study list"
  }
 ]
