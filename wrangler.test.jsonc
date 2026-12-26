@@ -1,0 +1,33 @@
+{
+  // The TEST hub: its own Worker at its own address, for trying changes before
+  // they reach Casey's real hub. Hub job #14.
+  //
+  // This is a separate Worker on purpose. Setting preview_urls to true on the live
+  // Worker would also open a Version URL for every past version of the live hub, and
+  // Cloudflare runs those against the live hub's own database.
+  //
+  // Deploy with: npx wrangler deploy --config wrangler.test.jsonc
+  // Nothing here may name a database or namespace the live hub uses.
+  // checks/test-hub.mjs fails the build if it does.
+  "name": "driftline-hub-test",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  // "preview" is what makes the page say TEST and drops every outside connection.
+  // No schedule: the test hub never fetches live market data or starts a watcher run.
+  "vars": { "HUB_ENV": "preview" },
+  "ai": { "binding": "AI" },
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": true },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "driftline-trading-hub-test",
+      "database_id": "0a8e15e6-c7a2-4e22-b2d8-518593c869b5",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "4c9c1985ac9e448fa5931d9de60e4c74" }]
+}
