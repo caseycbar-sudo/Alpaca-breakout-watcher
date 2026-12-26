@@ -34,7 +34,7 @@ test('a filing shows who, the symbol, both dates and the gap in plain words', ()
   assert.match(html, /Maria Salazar/);
   assert.match(html, /NVDA/);
   assert.match(html, /buy/);
-  assert.match(html, /Traded 38 days ago, disclosed yesterday/);
+  assert.match(html, /Traded Nov 5, 2026 \(38 days ago\), disclosed Dec 12, 2026 \(yesterday\)/);
   assert.match(html, /Filed 37 days after the trade/);
   assert.match(html, /45 days/);
   assert.match(html, /26 days/);
@@ -63,4 +63,41 @@ test('a name or symbol cannot break out of the row', () => {
   assert.match(html, /&#60;script&#62;/);
   assert.doesNotMatch(html, /<script>/);
   assert.match(html, /No official filing link was stored/);
+});
+
+test('a filing shows its actual trade and filing dates beside the plain-language lag', () => {
+  const html = render({
+    state: 'filings', checked_at: NOW, caveat, items: [{
+      id: 'd1', who: 'Bea Senate', chamber: 'Senate', symbol: 'QQQ', side: 'sell', side_words: 'sell',
+      traded_on: '2026-12-01', filed_on: '2026-12-09', amount: null, url: null,
+    }, {
+      id: 'd2', who: 'Cal House', chamber: 'House', symbol: 'MSFT', side: 'buy', side_words: 'buy',
+      traded_on: '2025-12-31', filed_on: '2025-12-31', amount: null, url: null,
+    }],
+  }, NOW);
+  assert.match(html, /Traded Dec 1, 2026 \(12 days ago\), disclosed Dec 9, 2026 \(4 days ago\)\. Filed 8 days after the trade\./);
+  assert.match(html, /Traded Dec 31, 2025 \(\d+ days ago\), disclosed Dec 31, 2025 \(\d+ days ago\)\. Filed the same day as the trade\./);
+});
+
+test('a filing dated before its trade is not described as filed the same day', () => {
+  const html = render({
+    state: 'filings', checked_at: NOW, caveat, items: [{
+      id: 'd3', who: 'Dee House', chamber: 'House', symbol: 'AAPL', side: 'buy', side_words: 'buy',
+      traded_on: '2026-12-10', filed_on: '2026-12-08', amount: null, url: null,
+    }, {
+      id: 'd4', who: 'Eli House', chamber: 'House', symbol: 'AAPL', side: 'buy', side_words: 'buy',
+      traded_on: 'not a date', filed_on: '2026-12-08', amount: null, url: null,
+    }],
+  }, NOW);
+  assert.match(html, /Filed 2 days before the trade, which cannot be right\./);
+  assert.doesNotMatch(html, /Filed the same day as the trade/);
+  assert.match(html, /Traded an unknown date/);
+});
+
+test('rows left out for impossible dates are counted in plain words, and nothing is said when there are none', () => {
+  const view = (left_out) => render({ state: 'empty', caveat, items: [], left_out }, NOW);
+  assert.match(view(3), /3 filings were left out because the dates in the source can't be right/);
+  assert.match(view(1), /1 filing was left out/);
+  assert.doesNotMatch(view(0), /left out/);
+  assert.doesNotMatch(view(undefined), /left out/);
 });

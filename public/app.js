@@ -1411,6 +1411,14 @@
     return Math.round((now - t) / 86400000);
   }
 
+  // A stored YYYY-MM-DD day as a calendar date, e.g. "Nov 5, 2026". Built from the
+  // parts, so the viewer's time zone cannot move it to the day before.
+  function calendarDate(text) {
+    const m = String(text || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return "an unknown date";
+    return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  }
+
   function agoDays(days) {
     if (days === null) return "on an unknown date";
     if (days <= 0) return "today";
@@ -1439,6 +1447,9 @@
     } else {
       state = `<p class="sub">Checked ${esc(sinceWords(Math.max(0, Math.round((now - d.checked_at) / 1000))))}. Each row is one filed disclosure.</p>`;
     }
+    if (d.left_out > 0 && (d.state === "filings" || d.state === "empty")) {
+      state += `<p class="sub">${esc(d.left_out)} ${d.left_out === 1 ? "filing was" : "filings were"} left out because the dates in the source can't be right.</p>`;
+    }
     const rows = (d.items || []).map((x) => {
       const tradedAgo = agoDays(daySpan(x.traded_on, now));
       const filedAgo = agoDays(daySpan(x.filed_on, now));
@@ -1446,12 +1457,13 @@
       const filedMs = Date.parse(x.filed_on + "T12:00:00Z");
       const lag = Number.isFinite(tradedMs) && Number.isFinite(filedMs) ? Math.round((filedMs - tradedMs) / 86400000) : null;
       const lagWords = lag === null ? "The gap between the trade and the filing was not recorded."
-        : lag <= 0 ? "Filed the same day as the trade."
+        : lag < 0 ? `Filed ${-lag} ${lag === -1 ? "day" : "days"} before the trade, which cannot be right.`
+        : lag === 0 ? "Filed the same day as the trade."
         : `Filed ${lag} ${lag === 1 ? "day" : "days"} after the trade.`;
       const link = x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">Read the ${esc(x.chamber)} filing</a>` : `<span>No official filing link was stored.</span>`;
       return `<li data-disclosure="${esc(x.id)}">
         <div class="filing-top"><b>${esc(x.who)}</b><span>${esc(x.symbol)} · ${esc(x.side_words)}</span></div>
-        <p>Traded ${esc(tradedAgo)}, disclosed ${esc(filedAgo)}. ${esc(lagWords)}${x.amount ? ` Reported range ${esc(x.amount)}.` : ""}</p>
+        <p>Traded ${esc(calendarDate(x.traded_on))} (${esc(tradedAgo)}), disclosed ${esc(calendarDate(x.filed_on))} (${esc(filedAgo)}). ${esc(lagWords)}${x.amount ? ` Reported range ${esc(x.amount)}.` : ""}</p>
         ${link}
       </li>`;
     }).join("");
