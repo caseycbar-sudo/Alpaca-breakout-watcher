@@ -146,6 +146,73 @@ describe("congressional disclosure rows", () => {
     expect(rows.map((r) => r.symbol)).toEqual(["AAPL"]);
   });
 
+  it("keeps the stored rows when a nonempty row after the expected header is truncated", async () => {
+    const header = CSV.split("\n")[0];
+    const now = Date.parse("2026-12-13T12:00:00Z");
+    for (const cut of ["Fay House,house", "Fay House,house,D,CA,2026-12-01,2026-12-05,4,No,AAPL"]) {
+      await env.DB.prepare("DELETE FROM disclosures").run();
+      await env.DB.prepare("DELETE FROM settings WHERE key IN ('disclosures_last_run', 'disclosures_poll_lock')").run();
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(CSV, { status: 200 })));
+      expect((await disclosures.poll(env, now)).stored).toBe(4);
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response([header, cut].join("\n"), { status: 200 })));
+      const bad = await disclosures.poll(env, now + 6 * 60 * 60 * 1000 + 1);
+      expect(bad.error).toMatch(/looks cut off/);
+      expect(bad.error).toMatch(/stored rows were kept/);
+      const view = await disclosures.view(env);
+      expect(view.state).toBe("failed");
+      expect(view.items).toHaveLength(4);
+    }
+  });
+
+  it("keeps the stored rows when a quoted cell is never closed", async () => {
+    const header = CSV.split("\n")[0];
+    const unclosed = 'Fay House,house,D,CA,2026-12-01,2026-12-05,4,No,AAPL,"Apple Inc,stock,Purchase,$1,001 - $15,000,1001,15000,https://disclosures-clerk.house.gov/q.pdf';
+    const now = Date.parse("2026-12-13T12:00:00Z");
+    await env.DB.prepare("DELETE FROM disclosures").run();
+    await env.DB.prepare("DELETE FROM settings WHERE key IN ('disclosures_last_run', 'disclosures_poll_lock')").run();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(CSV, { status: 200 })));
+    expect((await disclosures.poll(env, now)).stored).toBe(4);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response([header, unclosed, CSV.split("\n")[3]].join("\n"), { status: 200 })));
+    const bad = await disclosures.poll(env, now + 6 * 60 * 60 * 1000 + 1);
+    expect(bad.error).toMatch(/quote that is not closed/);
+    const view = await disclosures.view(env);
+    expect(view.state).toBe("failed");
+    expect(view.items).toHaveLength(4);
+    // Malformed quoting is refused too: text after a closing quote, and a quote inside an unquoted cell.
+    expect(() => disclosures.parseCsv('a,"b"c\n')).toThrow(/malformed/);
+    expect(() => disclosures.parseCsv('a,b"c\n')).toThrow(/malformed/);
+    // Well-formed quoting still parses: quoted commas, doubled quotes and a newline inside quotes.
+    expect(disclosures.parseCsv('"a,b","say ""hi""","line1\nline2"\n')).toEqual([["a,b", 'say "hi"', "line1\nline2"]]);
+  });
+
+  it("counts a valid header-only CSV as a valid empty feed", async () => {
+    await env.DB.prepare("DELETE FROM disclosures").run();
+    await env.DB.prepare("DELETE FROM settings WHERE key IN ('disclosures_last_run', 'disclosures_poll_lock')").run();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(CSV.split("\n")[0], { status: 200 })));
+    const saved = await disclosures.poll(env, Date.parse("2026-12-13T12:00:00Z"));
+    expect(saved.error).toBeNull();
+    expect(saved.stored).toBe(0);
+    const view = await disclosures.view(env);
+    expect(view.ok).toBe(true);
+    expect(view.state).toBe("empty");
+  });
+
+  it("counts legitimate complete non-stock rows as a valid empty feed", async () => {
+    const lines = CSV.split("\n");
+    const header = lines[0];
+    const nonStock = [lines[4], lines[5]]; // blank ticker (Treasuries) and a corporate bond, both with every column
+    expect(await disclosures.rowsFromCsv([header, ...nonStock].join("\n"))).toEqual([]);
+    await env.DB.prepare("DELETE FROM disclosures").run();
+    await env.DB.prepare("DELETE FROM settings WHERE key IN ('disclosures_last_run', 'disclosures_poll_lock')").run();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response([header, ...nonStock].join("\n"), { status: 200 })));
+    const saved = await disclosures.poll(env, Date.parse("2026-12-13T12:00:00Z"));
+    expect(saved.error).toBeNull();
+    expect(saved.stored).toBe(0);
+    const view = await disclosures.view(env);
+    expect(view.ok).toBe(true);
+    expect(view.state).toBe("empty");
+  });
+
   it("does not fetch from the test copy", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);

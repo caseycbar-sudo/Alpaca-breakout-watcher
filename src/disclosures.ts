@@ -66,33 +66,43 @@ export interface DisclosuresView {
   items: DisclosureRow[];
 }
 
-/** Split a CSV, including quoted commas. A broken quote ends the cell at the line. */
+/** Split a CSV, including quoted commas. Throws if a quoted cell is never closed
+ *  or the quoting is malformed, so a damaged copy cannot swallow later rows. */
 export function parseCsv(text: string): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
   let cell = "";
   let quoted = false;
+  let closedQuote = false; // the current cell was quoted and its closing quote was read
+  const badQuote = () => new Error("The disclosure copy has a quote that is not closed or is malformed, so the stored rows were kept.");
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
     if (quoted) {
       if (c === '"') {
         if (text[i + 1] === '"') { cell += '"'; i++; }
-        else quoted = false;
+        else { quoted = false; closedQuote = true; }
       } else cell += c;
       continue;
     }
-    if (c === '"') { quoted = true; continue; }
-    if (c === ",") { row.push(cell); cell = ""; continue; }
+    if (c === '"') {
+      if (cell.length > 0 || closedQuote) throw badQuote(); // a quote inside an unquoted cell, or a second quoted part
+      quoted = true;
+      continue;
+    }
+    if (closedQuote && c !== "," && c !== "\n" && c !== "\r") throw badQuote(); // text after a closing quote
+    if (c === ",") { row.push(cell); cell = ""; closedQuote = false; continue; }
     if (c === "\n" || c === "\r") {
       if (c === "\r" && text[i + 1] === "\n") i++;
       row.push(cell);
       cell = "";
+      closedQuote = false;
       if (row.some((part) => part.length > 0)) rows.push(row);
       row = [];
       continue;
     }
     cell += c;
   }
+  if (quoted) throw badQuote();
   if (cell.length > 0 || row.length > 0) {
     row.push(cell);
     if (row.some((part) => part.length > 0)) rows.push(row);
@@ -137,6 +147,19 @@ export async function rowsFromCsv(text: string): Promise<DisclosureRow[]> {
     throw new Error("The disclosure copy was not the expected CSV, so the stored rows were kept.");
   }
   const at = (cells: string[], name: string) => (cells[col(name)] ?? "").trim();
+
+  // Every nonempty data row must have at least the header's column count, checked
+  // before non-stock rows or blank tickers are filtered out. A truncated row
+  // such as "Fay House,house" would otherwise be skipped as a blank ticker and
+  // read as "no filings", and the stored rows would be deleted.
+  // More columns than the header is allowed: the existing fixtures, and the
+  // public copy, leave amount ranges such as $1,001 - $15,000 unquoted, so the
+  // comma inside the amount adds a column to an otherwise complete row.
+  for (const cells of table.slice(1)) {
+    if (cells.length < header.length) {
+      throw new Error("The disclosure copy has a row with " + cells.length + " of " + header.length + " columns, so it looks cut off and the stored rows were kept.");
+    }
+  }
 
   const seen = new Set<string>();
   const out: DisclosureRow[] = [];
