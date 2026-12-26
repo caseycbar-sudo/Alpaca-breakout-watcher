@@ -16,6 +16,9 @@ const FEED = "https://www.capitolstockwatch.com/data/open-data/congress_trades_l
 const LAST_RUN = "disclosures_last_run";
 const LOCK = "disclosures_poll_lock";
 const KEEP = 30;
+// Above this share of stock rows with impossible dates, distrust the whole copy.
+// On Dec 26, 2026 the real file had 3 in 4,466.
+const MAX_BAD_DATES = 0.01;
 const OK_WAIT_MS = 6 * 60 * 60 * 1000;
 const FAIL_WAIT_MS = 15 * 60 * 1000;
 const LOCK_MS = 2 * 60 * 1000;
@@ -62,6 +65,8 @@ export interface DisclosuresView {
   checked_at: number | null;
   ok: boolean;
   error: string | null;
+  /** Rows skipped at the last good check because their dates cannot be right. */
+  left_out: number;
   caveat: string;
   items: DisclosureRow[];
 }
@@ -134,7 +139,7 @@ async function rowId(parts: string[]): Promise<string> {
  * options and anything that is not a House or Senate filing address are left out.
  * Duplicate rows collapse. Newest filing date first, then capped.
  */
-export async function rowsFromCsv(text: string): Promise<DisclosureRow[]> {
+export async function readCsv(text: string): Promise<{ rows: DisclosureRow[]; left_out: number }> {
   const table = parseCsv(text.replace(/^\uFEFF/, ""));
   const header = (table[0] ?? []).map((h) => h.trim());
   const col = (name: string) => header.indexOf(name);
@@ -148,19 +153,19 @@ export async function rowsFromCsv(text: string): Promise<DisclosureRow[]> {
   }
   const at = (cells: string[], name: string) => (cells[col(name)] ?? "").trim();
 
-  // Every nonempty data row must have at least the header's column count, checked
+  // Every nonempty data row must have exactly the header's columns, checked
   // before non-stock rows or blank tickers are filtered out. A truncated row
   // such as "Fay House,house" would otherwise be skipped as a blank ticker and
   // read as "no filings", and the stored rows would be deleted.
-  // More columns than the header is allowed: the existing fixtures, and the
-  // public copy, leave amount ranges such as $1,001 - $15,000 unquoted, so the
-  // comma inside the amount adds a column to an otherwise complete row.
   for (const cells of table.slice(1)) {
-    if (cells.length < header.length) {
-      throw new Error("The disclosure copy has a row with " + cells.length + " of " + header.length + " columns, so it looks cut off and the stored rows were kept.");
+    if (cells.length !== header.length) {
+      throw new Error(`The disclosure copy has a row with ${cells.length} columns where ${header.length} were expected, so it looks cut off or damaged and the stored rows were kept.`);
     }
   }
 
+  let stockRows = 0;
+  let leftOut = 0;
+  let firstBad = "";
   const seen = new Set<string>();
   const out: DisclosureRow[] = [];
   for (const cells of table.slice(1)) {
@@ -171,14 +176,17 @@ export async function rowsFromCsv(text: string): Promise<DisclosureRow[]> {
     if (!TICKER.test(symbol)) continue;
     const traded_on = at(cells, "transaction_date");
     const filed_on = at(cells, "filing_date");
-    // A stock row whose dates are not real calendar dates, or whose filing comes
-    // before the trade, means the copy is damaged. Fail the whole refresh so the
-    // stored rows stay, instead of quietly dropping the row or showing it.
-    if (!isCalendarDate(traded_on) || !isCalendarDate(filed_on)) {
-      throw new Error(`The disclosure copy has a date that is not a real calendar date (${filerLabel(at(cells, "filer_name"))}: traded "${traded_on}", filed "${filed_on}"), so the stored rows were kept.`);
-    }
-    if (filed_on < traded_on) {
-      throw new Error(`The disclosure copy has a filing dated before its trade (${filerLabel(at(cells, "filer_name"))}: traded ${traded_on}, filed ${filed_on}), so the stored rows were kept.`);
+    // The source has a few typos, such as a filing dated the day before its trade.
+    // One of those leaves out that row and is counted, so a single typo cannot
+    // freeze the whole list. Many of them mean the copy itself is damaged.
+    stockRows++;
+    const badDate = !isCalendarDate(traded_on) || !isCalendarDate(filed_on)
+      ? "a date that is not a real calendar date"
+      : filed_on < traded_on ? "a filing dated before its trade" : "";
+    if (badDate) {
+      leftOut++;
+      firstBad ||= `${badDate} (${filerLabel(at(cells, "filer_name"))}: traded "${traded_on}", filed "${filed_on}")`;
+      continue;
     }
     const who = at(cells, "filer_name").slice(0, 120);
     if (!who) continue;
@@ -191,8 +199,15 @@ export async function rowsFromCsv(text: string): Promise<DisclosureRow[]> {
     seen.add(id);
     out.push({ id, kind: "congressional", who, chamber, symbol, side, side_words, traded_on, filed_on, amount, url });
   }
+  if (leftOut > stockRows * MAX_BAD_DATES) {
+    throw new Error(`The disclosure copy has ${leftOut} of ${stockRows} stock rows with dates that cannot be right, starting with ${firstBad}, so the stored rows were kept.`);
+  }
   out.sort((a, b) => b.filed_on.localeCompare(a.filed_on) || b.traded_on.localeCompare(a.traded_on) || a.symbol.localeCompare(b.symbol));
-  return out.slice(0, KEEP);
+  return { rows: out.slice(0, KEEP), left_out: leftOut };
+}
+
+export async function rowsFromCsv(text: string): Promise<DisclosureRow[]> {
+  return (await readCsv(text)).rows;
 }
 
 export function livePollAllowed(env: Env): boolean {
@@ -224,7 +239,7 @@ export async function poll(env: Env, now: number): Promise<{ stored: number; err
     if (!res.ok) throw new Error(`The disclosure copy answered ${res.status}.`);
     const text = await res.text();
     if (text.length > 8_000_000) throw new Error("The disclosure copy was larger than expected, so nothing was stored.");
-    const rows = await rowsFromCsv(text);
+    const { rows, left_out } = await readCsv(text);
     const stmts = [
       env.DB.prepare(`DELETE FROM disclosures WHERE kind = 'congressional'`),
       ...rows.map((r) => env.DB.prepare(
@@ -233,7 +248,7 @@ export async function poll(env: Env, now: number): Promise<{ stored: number; err
       ).bind(r.id, r.kind, r.who, r.chamber, r.symbol, r.side, r.side_words, r.traded_on, r.filed_on, r.amount, r.url, now)),
     ];
     await env.DB.batch(stmts);
-    await setSetting(env, LAST_RUN, JSON.stringify({ at: now, ok: true, error: null, stored: rows.length }));
+    await setSetting(env, LAST_RUN, JSON.stringify({ at: now, ok: true, error: null, stored: rows.length, left_out }));
     return { stored: rows.length, error: null };
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err);
@@ -253,6 +268,7 @@ export async function view(env: Env): Promise<DisclosuresView> {
       checked_at: null,
       ok: false,
       error: "This is the test copy. It does not fetch live disclosures.",
+      left_out: 0,
       caveat: CAVEAT,
       items: EMPTY_ITEMS,
     };
@@ -267,16 +283,18 @@ export async function view(env: Env): Promise<DisclosuresView> {
   let checked_at: number | null = null;
   let ok = false;
   let error: string | null = null;
+  let left_out = 0;
   const raw = await getSetting(env, LAST_RUN);
   if (raw) {
     try {
-      const parsed = JSON.parse(raw) as { at?: number; ok?: boolean; error?: string | null };
+      const parsed = JSON.parse(raw) as { at?: number; ok?: boolean; error?: string | null; left_out?: number };
       checked_at = typeof parsed.at === "number" ? parsed.at : null;
       ok = parsed.ok === true;
       error = parsed.error ?? null;
+      left_out = Number.isSafeInteger(parsed.left_out) && parsed.left_out! > 0 ? parsed.left_out! : 0;
     } catch { /* a corrupt record reads as never checked */ }
   }
 
   const state: DisclosuresView["state"] = !checked_at ? "never" : !ok ? "failed" : items.length ? "filings" : "empty";
-  return { state, checked_at, ok, error, caveat: CAVEAT, items };
+  return { state, checked_at, ok, error, left_out, caveat: CAVEAT, items };
 }

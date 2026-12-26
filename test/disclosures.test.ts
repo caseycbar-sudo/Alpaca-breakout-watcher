@@ -8,11 +8,11 @@ const CSV = [
   "filer_name,chamber,party,state,transaction_date,filing_date,disclosure_delay_days,is_late_filing,ticker,asset_name,security_type,transaction_type,amount_range,amount_min_usd,amount_max_usd,filing_url",
   'Ada House,house,D,OR,2026-11-01,2026-12-10,39,No,NVDA,NVIDIA,stock,Purchase,"$1,001 - $15,000",1001,15000,https://disclosures-clerk.house.gov/public_disc/ptr-pdfs/2026/1.pdf',
   'Ada House,house,D,OR,2026-11-01,2026-12-10,39,No,NVDA,NVIDIA,stock,Purchase,"$1,001 - $15,000",1001,15000,https://disclosures-clerk.house.gov/public_disc/ptr-pdfs/2026/1.pdf',
-  "Bea Senate,senate,R,TX,2026-12-01,2026-12-09,8,No,QQQ,Invesco,stock,Sale (Full),$1,001 - $15,000,1001,15000,https://efdsearch.senate.gov/search/view/ptr/1/",
-  "No Ticker,house,D,CA,2026-12-01,2026-12-11,10,No,,Treasuries,stock,Purchase,$1,001 - $15,000,1001,15000,https://disclosures-clerk.house.gov/x.pdf",
-  "Bond Buyer,house,D,CA,2026-12-01,2026-12-12,11,No,BOND,A bond,Corporate Bond,Purchase,$1,001 - $15,000,1001,15000,https://disclosures-clerk.house.gov/y.pdf",
-  "Odd Link,house,D,CA,2026-12-02,2026-12-08,6,No,MSFT,Microsoft,stock,Exchange,$1,001 - $15,000,1001,15000,https://evil.example/not-a-filing",
-  "Old Row,house,D,CA,2026-01-01,2026-01-20,19,No,AAPL,Apple,stock,Sale (partial),$1,001 - $15,000,1001,15000,https://disclosures-clerk.house.gov/z.pdf",
+  'Bea Senate,senate,R,TX,2026-12-01,2026-12-09,8,No,QQQ,Invesco,stock,Sale (Full),"$1,001 - $15,000",1001,15000,https://efdsearch.senate.gov/search/view/ptr/1/',
+  'No Ticker,house,D,CA,2026-12-01,2026-12-11,10,No,,Treasuries,stock,Purchase,"$1,001 - $15,000",1001,15000,https://disclosures-clerk.house.gov/x.pdf',
+  'Bond Buyer,house,D,CA,2026-12-01,2026-12-12,11,No,BOND,A bond,Corporate Bond,Purchase,"$1,001 - $15,000",1001,15000,https://disclosures-clerk.house.gov/y.pdf',
+  'Odd Link,house,D,CA,2026-12-02,2026-12-08,6,No,MSFT,Microsoft,stock,Exchange,"$1,001 - $15,000",1001,15000,https://evil.example/not-a-filing',
+  'Old Row,house,D,CA,2026-01-01,2026-01-20,19,No,AAPL,Apple,stock,Sale (partial),"$1,001 - $15,000",1001,15000,https://disclosures-clerk.house.gov/z.pdf',
 ].join("\n");
 
 afterEach(() => { vi.unstubAllGlobals(); });
@@ -114,7 +114,7 @@ describe("congressional disclosure rows", () => {
   it("keeps the stored rows when a stock row has an impossible date or a filing before its trade", async () => {
     const header = CSV.split("\n")[0];
     const row = (traded: string, filed: string) =>
-      `Fay House,house,D,CA,${traded},${filed},0,No,AAPL,Apple,stock,Purchase,$1,001 - $15,000,1001,15000,https://disclosures-clerk.house.gov/q.pdf`;
+      `Fay House,house,D,CA,${traded},${filed},0,No,AAPL,Apple,stock,Purchase,"$1,001 - $15,000",1001,15000,https://disclosures-clerk.house.gov/q.pdf`;
     const cases: [string, string, RegExp][] = [
       ["2026-02-30", "2026-03-05", /not a real calendar date/],
       ["2026-13-01", "2026-12-20", /not a real calendar date/],
@@ -139,9 +139,36 @@ describe("congressional disclosure rows", () => {
     }
   });
 
+  it("leaves out one bad date among many good rows, stores the rest and says so", async () => {
+    const header = CSV.split("\n")[0];
+    const row = (i: number, traded: string, filed: string) =>
+      `Filer ${i},house,D,CA,${traded},${filed},0,No,AAPL,Apple,stock,Purchase,"$1,001 - $15,000",1001,15000,https://disclosures-clerk.house.gov/${i}.pdf`;
+    const good = (n: number) => Array.from({ length: n }, (_, i) => row(i, "2026-11-01", "2026-12-01"));
+    const typo = row(999, "2026-10-28", "2026-10-27");
+    const now = Date.parse("2026-12-13T12:00:00Z");
+    const clear = async () => {
+      await env.DB.prepare("DELETE FROM disclosures").run();
+      await env.DB.prepare("DELETE FROM settings WHERE key IN ('disclosures_last_run', 'disclosures_poll_lock')").run();
+    };
+    // 1 in 100 is allowed.
+    await clear();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response([header, typo, ...good(99)].join("\n"), { status: 200 })));
+    expect(await disclosures.poll(env, now)).toMatchObject({ stored: 30, error: null });
+    const view = await disclosures.view(env);
+    expect(view).toMatchObject({ state: "filings", ok: true, left_out: 1 });
+    expect(view.items.some((r) => r.who === "Filer 999")).toBe(false);
+    // 1 in 99 is more than 1%, so the copy is not trusted.
+    await expect(disclosures.readCsv([header, typo, ...good(98)].join("\n"))).rejects.toThrow(/1 of 99 stock rows .* filing dated before its trade/);
+  });
+
+  it("refuses a row with an extra column as well as a short one", async () => {
+    const lines = CSV.split("\n");
+    await expect(disclosures.rowsFromCsv([lines[0], lines[1] + ",extra"].join("\n"))).rejects.toThrow(/17 columns where 16 were expected/);
+  });
+
   it("still accepts a filing made on the same day as the trade", async () => {
     const header = CSV.split("\n")[0];
-    const same = "Fay House,house,D,CA,2026-12-10,2026-12-10,0,No,AAPL,Apple,stock,Purchase,$1,001 - $15,000,1001,15000,https://disclosures-clerk.house.gov/q.pdf";
+    const same = 'Fay House,house,D,CA,2026-12-10,2026-12-10,0,No,AAPL,Apple,stock,Purchase,"$1,001 - $15,000",1001,15000,https://disclosures-clerk.house.gov/q.pdf';
     const rows = await disclosures.rowsFromCsv([header, same].join("\n"));
     expect(rows.map((r) => r.symbol)).toEqual(["AAPL"]);
   });
@@ -156,7 +183,7 @@ describe("congressional disclosure rows", () => {
       expect((await disclosures.poll(env, now)).stored).toBe(4);
       vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response([header, cut].join("\n"), { status: 200 })));
       const bad = await disclosures.poll(env, now + 6 * 60 * 60 * 1000 + 1);
-      expect(bad.error).toMatch(/looks cut off/);
+      expect(bad.error).toMatch(/looks cut off or damaged/);
       expect(bad.error).toMatch(/stored rows were kept/);
       const view = await disclosures.view(env);
       expect(view.state).toBe("failed");
@@ -166,7 +193,7 @@ describe("congressional disclosure rows", () => {
 
   it("keeps the stored rows when a quoted cell is never closed", async () => {
     const header = CSV.split("\n")[0];
-    const unclosed = 'Fay House,house,D,CA,2026-12-01,2026-12-05,4,No,AAPL,"Apple Inc,stock,Purchase,$1,001 - $15,000,1001,15000,https://disclosures-clerk.house.gov/q.pdf';
+    const unclosed = 'Fay House,house,D,CA,2026-12-01,2026-12-05,4,No,AAPL,"Apple Inc,stock,Purchase,"$1,001 - $15,000",1001,15000,https://disclosures-clerk.house.gov/q.pdf';
     const now = Date.parse("2026-12-13T12:00:00Z");
     await env.DB.prepare("DELETE FROM disclosures").run();
     await env.DB.prepare("DELETE FROM settings WHERE key IN ('disclosures_last_run', 'disclosures_poll_lock')").run();

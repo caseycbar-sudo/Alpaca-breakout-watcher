@@ -93,3 +93,11 @@ test('a filing dated before its trade is not described as filed the same day', (
   assert.doesNotMatch(html, /Filed the same day as the trade/);
   assert.match(html, /Traded an unknown date/);
 });
+
+test('rows left out for impossible dates are counted in plain words, and nothing is said when there are none', () => {
+  const view = (left_out) => render({ state: 'empty', caveat, items: [], left_out }, NOW);
+  assert.match(view(3), /3 filings were left out because the dates in the source can't be right/);
+  assert.match(view(1), /1 filing was left out/);
+  assert.doesNotMatch(view(0), /left out/);
+  assert.doesNotMatch(view(undefined), /left out/);
+});

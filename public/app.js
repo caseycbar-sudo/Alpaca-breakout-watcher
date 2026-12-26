@@ -1447,6 +1447,9 @@
     } else {
       state = `<p class="sub">Checked ${esc(sinceWords(Math.max(0, Math.round((now - d.checked_at) / 1000))))}. Each row is one filed disclosure.</p>`;
     }
+    if (d.left_out > 0 && (d.state === "filings" || d.state === "empty")) {
+      state += `<p class="sub">${esc(d.left_out)} ${d.left_out === 1 ? "filing was" : "filings were"} left out because the dates in the source can't be right.</p>`;
+    }
     const rows = (d.items || []).map((x) => {
       const tradedAgo = agoDays(daySpan(x.traded_on, now));
       const filedAgo = agoDays(daySpan(x.filed_on, now));
