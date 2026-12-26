@@ -54,3 +54,21 @@ describe("what a preview is allowed to hold", () => {
     expect(Object.keys(previewEnv(sparse)).sort()).toEqual(["DB", "HUB_ENV", "OAUTH_KV"]);
   });
 });
+
+it("blocks live research and GitHub data (even if old cache or key exists) in a preview", async () => {
+  const research = await import("../src/research");
+  const github = await import("../src/github");
+  const isolated = { HUB_ENV: "preview", DB: { prepare: () => { throw new Error("must not read or write stored live cache"); } }, GITHUB_RUN_TOKEN: "synthetic" } as any;
+  const noFetch = async () => { throw new Error("preview must not reach a live source"); };
+  const previous = globalThis.fetch;
+  globalThis.fetch = noFetch as typeof fetch;
+  try {
+    const normal = await research.getResearch(isolated);
+    const refreshed = await research.getResearch(isolated, { refresh: true });
+    expect(normal.summary).toBeUndefined();
+    expect(refreshed.problem).toMatch(/TEST COPY/);
+    const snapshot = await github.snapshot(isolated, Date.now(), noFetch as typeof fetch);
+    expect(snapshot.hub_commits).toMatchObject({ ok: false, error: expect.stringContaining("TEST COPY") });
+    expect(snapshot.watcher_runs.ok).toBe(false);
+  } finally { globalThis.fetch = previous; }
+});

@@ -55,3 +55,59 @@ describe('cached research age', () => {
   });
 
 });
+
+describe('publication and refresh status', () => {
+  it('persists a failed refresh inside a fresh cache and survives an immediate normal read', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(generated + 10_000);
+    globalThis.fetch = vi.fn(async () => new Response(JSON.stringify(lab))) as typeof fetch;
+    const saved = await research.getResearch(env, { refresh: true });
+    clock.mockReturnValue(generated + 20_000);
+    globalThis.fetch = vi.fn(async () => new Response('offline', { status: 503 })) as typeof fetch;
+    const failed = await research.getResearch(env, { refresh: true });
+    expect(failed.fetched_at).toBe(saved.fetched_at);
+    expect(failed.attempted_at).toBe(generated + 20_000);
+    expect(failed.problem).toContain('503');
+    const calls = vi.mocked(globalThis.fetch).mock.calls.length;
+    const normal = await research.getResearch(env);
+    expect(normal.problem).toBe(failed.problem);
+    expect(research.researchView(normal)).toMatchObject({ read_at: saved.fetched_at, last_attempt_at: generated + 20_000, problem: failed.problem });
+    expect(vi.mocked(globalThis.fetch).mock.calls.length).toBe(calls);
+    globalThis.fetch = vi.fn(async () => new Response(JSON.stringify(lab))) as typeof fetch;
+    clock.mockReturnValue(generated + 30_000);
+    expect(await research.getResearch(env, { refresh: true })).not.toHaveProperty('problem');
+  });
+
+  it('keeps a newer cached publication when the fallback reports an older one', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(generated + 2 * DAY);
+    const newer = { ...lab, generated_at: new Date(generated + DAY).toISOString() };
+    globalThis.fetch = vi.fn(async () => new Response(JSON.stringify(newer))) as typeof fetch;
+    const saved = await research.getResearch(env, { refresh: true });
+    clock.mockReturnValue(generated + 2 * DAY + 5000);
+    globalThis.fetch = vi.fn(async (url: string) => url === research.LAB_URL ? new Response('offline', { status: 503 }) : new Response(JSON.stringify(lab))) as unknown as typeof fetch;
+    const refused = await research.getResearch(env, { refresh: true });
+    expect(refused.summary?.generated_at).toBe(newer.generated_at);
+    expect(refused.fetched_at).toBe(saved.fetched_at);
+    expect(refused.problem).toContain('older');
+    expect((await research.getResearch(env)).problem).toContain('older');
+  });
+
+  it('reports a fresh publication with its actual window separately from slow-lab observations', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(generated + 2 * DAY);
+    const current = { ...lab, generated_at: new Date(generated + DAY).toISOString(), window: { start: '2026-09-01', end: '2026-10-30', trading_days: 42 } };
+    const signal = { generated_at: current.generated_at, sleeves: [{ symbol: 'QQQ', length: 200, as_of: '2026-10-29', signal: 'CASH' }] };
+    globalThis.fetch = vi.fn(async (url: string) => new Response(JSON.stringify(url === research.SWING_SIGNAL_URL ? signal : current))) as unknown as typeof fetch;
+    const read = await research.getResearch(env, { refresh: true });
+    expect(research.researchView(read)).toMatchObject({
+      generated_at: current.generated_at, window: current.window,
+      read_at: generated + 2 * DAY, last_attempt_at: generated + 2 * DAY,
+      swing: { signals: { sleeves: [{ symbol: 'QQQ', as_of: '2026-10-29' }] } },
+    });
+  });
+});
+
+it('compare-and-set prevents a concurrent read from overwriting a changed row', async () => {
+  await db.setSetting(env, 'research_summary', 'old');
+  expect(await db.replaceSettingIfUnchanged(env, 'research_summary', 'old', 'new')).toBe(true);
+  expect(await db.replaceSettingIfUnchanged(env, 'research_summary', 'old', 'stale')).toBe(false);
+  expect(await db.getSetting(env, 'research_summary')).toBe('new');
+});

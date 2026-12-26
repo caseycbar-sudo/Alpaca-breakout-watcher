@@ -394,7 +394,7 @@ async function apiRoute(request: Request, env: HubEnv, url: URL, ctx: ExecutionC
       plan_gates: plansGates(plans.plans, gctx),
       journal: journalView,
       news_keywords: keywords,
-      research: lab && lab.summary ? { ...lab.summary, read_at: lab.fetched_at, problem: lab.problem ?? null } : { unavailable: lab?.problem ?? "The lab's results have not been read yet." },
+      research: research.researchView(lab),
       jobs: await tasks.listTasks(env, owner, { status: "all", limit: 100 }),
     });
   }
@@ -436,7 +436,7 @@ async function apiRoute(request: Request, env: HubEnv, url: URL, ctx: ExecutionC
   if (path === "/api/research/refresh" && method === "POST") {
     ownerOnly(owner, "refresh the lab findings");
     const fresh = await research.getResearch(env, { refresh: true });
-    return json(fresh.summary ? { ...fresh.summary, read_at: fresh.fetched_at, problem: fresh.problem ?? null } : { unavailable: fresh.problem });
+    return json(research.researchView(fresh));
   }
   if (path === "/api/helpers" && method === "POST") {
     await assistant.setSwitches(env, owner, await readJson(request));

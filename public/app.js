@@ -13,6 +13,7 @@
   const TABS = ["today", "lab", "jobs", "chat", "trades", "more", "research", "rules", "ais"];
 
   let S = null; // latest state from the server
+  let labRefreshRunning = false;
   let TICKS = null, TICKS_AT = 0; const TICK_HIST = {}; // 15-second market data, see pollTicks
   let tab = TABS.includes(sessionStorage.getItem("tab")) ? sessionStorage.getItem("tab") : "today";
   let olderChat = []; // pages loaded with "Show earlier messages"
@@ -757,19 +758,19 @@
     const r = S.radar;
     if (!r) return `<div class="now-tile now-scan" data-scan="missing"><h3>Scanner</h3>
       <p class="now-big">No scan has reached the hub</p><p class="quiet">Nothing received is not the same as nothing found.</p></div>`;
-    const clock = scanClock(S.server_time, r.generated_at, r.market?.is_open);
+    const clock = scanClock(S.server_time, r.generated_at, r.market?.is_open, r.market?.next_open);
     const fallback = /nightly/.test(String(r.arrived_via || ""));
     const recMs = Number(r.received_at);
     const recWords = !fallback && Number.isFinite(recMs) && recMs > 0
       ? sinceWords(Math.max(0, Math.round((S.server_time - recMs) / 1000))) : "unknown";
-    const scanned = r.coverage?.symbols_scanned ?? r.coverage?.evaluated ?? null;
+    const coverage = scanCoverageStatus(r);
+    const scanned = coverage.checked;
     const state = clock.state === "late" ? "late" : clock.state === "unknown" ? "unknown" : fallback ? "fallback"
-      : r.candidate_count > 0 ? "matches" : "zero";
+      : coverage.state;
     const big = state === "late" ? "No recent scan received"
       : state === "unknown" ? "Scan time unknown"
       : state === "fallback" ? "Only the nightly copy: no watcher scan received"
-      : state === "matches" ? `${count(r.candidate_count, "match", "matches")} found`
-      : "Scan finished: 0 matches";
+      : coverage.title;
     return `<div class="now-tile now-scan" data-scan="${state}"><h3>Scanner</h3>
       <p class="now-big">${esc(big)}</p>
       <dl class="now-facts">
@@ -784,6 +785,7 @@
         <span class="scan-note">The clock is live. The prices are not: they change only when a scan lands.</span>
       </p>
       ${r.market?.is_open === false && state !== "late" ? `<p class="quiet">Market closed at last scan.</p>` : ""}
+      <p class="quiet">${esc(coverage.detail)}</p>
       ${state === "late" || state === "unknown" ? `<p class="quiet">The last result is shown below as dated context, not as now.</p>` : ""}</div>`;
   }
 
@@ -935,11 +937,26 @@
 
   // The most common reason a zero-match scan rejected stocks, with its count, so
   // "nothing passed" says what stopped them (ChatGPT #979).
-  function topReason(cov) {
+  function scanCoverageStatus(r) {
+    const cov = r.coverage;
+    const checked = Number.isSafeInteger(cov?.symbols_scanned) && cov.symbols_scanned >= 0 ? cov.symbols_scanned : null;
+    const failures = Array.isArray(cov?.discovery_failures) ? cov.discovery_failures.filter(Boolean) : [];
+    const partial = failures.length > 0;
+    const matches = Number.isSafeInteger(r.candidate_count) && r.candidate_count >= 0 ? r.candidate_count : null;
     const rows = (cov?.rejection_reasons || []).filter((x) => x && x.reason && Number.isFinite(x.count));
-    if (!rows.length) return "Nothing passed";
-    const top = rows.reduce((a, b) => (b.count > a.count ? b : a));
-    return `Most failed: ${top.reason} (${top.count})`;
+    const top = rows.length ? rows.reduce((a, b) => b.count > a.count ? b : a) : null;
+    const reason = top ? `Most failed: ${top.reason} (${top.count})` : "";
+    const partialNote = partial ? ` Discovery sources failed: ${failures.join(", ")}.` : "";
+    // A premarket receipt can include actual evaluated stocks even while the
+    // regular-session exchange is closed. Never erase a reported evaluation.
+    if (r.market?.is_open === false && !(checked > 0)) return { state: "closed", title: "Closed-session refresh", checked, detail: "No in-session scan or gate verdict." };
+    if (cov?.market_filter?.passed === false) return { state: "market-hold", title: "Market filter held the scan", checked, detail: (cov.market_filter.context || "The market-wide gate did not pass.") + partialNote };
+    if (partial) return { state: "partial", title: matches === null ? "Partial scan; matches unknown" : `Partial scan: ${count(matches, "match", "matches")}`, checked, detail: "Coverage is incomplete." + partialNote + (reason ? " " + reason : "") };
+    if (matches === null) return { state: "unknown", title: "Match count unknown", checked, detail: "The watcher did not report a usable match count." };
+    if (matches > 0) return { state: "matches", title: `${count(matches, "match", "matches")} found`, checked, detail: checked === null ? "Coverage wasn't reported." : `${checked} stocks evaluated.` };
+    if (checked === null) return { state: "zero", title: "Scan finished: 0 matches", checked, detail: "Coverage wasn't reported; the number evaluated and rejection reasons are unknown." };
+    if (checked === 0) return { state: "no-evaluation", title: "No stocks evaluated", checked, detail: "Zero evaluated is not evidence that candidates failed the gates." };
+    return { state: "zero", title: "Scan finished: 0 matches", checked, detail: reason || "No rejection breakdown was reported." };
   }
 
   function scanFeed() {
@@ -947,12 +964,14 @@
     for (const e of (typeof TERM_EVENTS !== "undefined" ? TERM_EVENTS : []).slice(0, 6)) rows.push(e);
     const r = S.radar;
     if (r && r.generated_at) {
-      const cov = r.coverage;
-      const checked = cov ? `, ${cov.symbols_scanned} checked` : "";
-      rows.push({ at: r.generated_at, kind: r.candidate_count ? "match" : "scan",
-        text: r.candidate_count ? `Scan found ${count(r.candidate_count, "match", "matches")}${checked}: ${(r.candidates || []).map((c) => c.symbol).join(", ")}`
-          : `Scan found no matches${checked}.`,
-        label: r.candidate_count ? "Check the rules" : topReason(cov) });
+      const coverage = scanCoverageStatus(r);
+      const checked = coverage.checked === null || coverage.state === "closed" ? "" : `, ${coverage.checked} checked`;
+      const clock = scanClock(S.server_time || Date.now(), r.generated_at, r.market?.is_open, r.market?.next_open);
+      const historic = clock.state === "late" || clock.state === "unknown";
+      const title = historic ? "Last recorded result: " + (coverage.state === "zero" ? "0 matches" : coverage.title) : coverage.title;
+      rows.push({ at: r.generated_at, kind: coverage.state === "matches" ? "match" : "scan",
+        text: title + checked,
+        label: coverage.detail });
     }
     for (const f of (S.filings?.items || []).slice(0, 3)) {
       rows.push({ at: f.accepted_at, kind: "filing", text: `SEC filing: ${f.company}. ${describeFilingItems(f.items)}`, label: "Filing", url: f.url });
@@ -1110,7 +1129,7 @@
     const alsoFlagged = flagCount ? ` ${count(flagCount, "thing", "things")} also flagged below.` : "";
     // Seconds since the last scan, but only when it has been long enough to count
     // as stopped. null the rest of the time, so the all-clear is unaffected.
-    const stopClock = scanClock(S.server_time || Date.now(), S.radar?.generated_at, S.radar?.market?.is_open);
+    const stopClock = scanClock(S.server_time || Date.now(), S.radar?.generated_at, S.radar?.market?.is_open, S.radar?.market?.next_open);
     const scanStopped = stopClock.state === "late" ? stopClock.since : null;
 
     const alert = stops.length
@@ -1136,7 +1155,7 @@
             // calm while the instrument feeding this page is not running.
             ? `<section class="v2-alert"><div class="ic">!</div><div>
                  <h3>No recent scan received</h3>
-                 <p>Nothing has been scanned for ${esc(longSince(scanStopped))}. The hub is working; the watcher that feeds it is not, so the market numbers below are from then.</p></div></section>`
+                 <p>No fresh scan has reached the hub for ${esc(longSince(scanStopped))}. The cause is not confirmed; the market numbers below are historical.</p></div></section>`
             : `<section class="v2-alert calm"><div class="ic">✓</div><div>
                <h3>Nothing needs you</h3>
                <p>No order can be placed from this hub, and no trading engine is running.</p></div></section>`;
@@ -1272,14 +1291,14 @@
   // scanned, and how long until it scans again. That is the hub's own time, not
   // market data, so it can tick without pretending a price is updating. Prices
   // and candidates still only change when a scan arrives.
-  // The hub starts a scan every 10 minutes in the regular session (src/runner.ts).
-  const SCAN_EVERY_MS = 10 * 60 * 1000;
+  // The hub starts a scan every 5 minutes in the regular session (src/runner.ts).
+  const SCAN_EVERY_MS = 5 * 60 * 1000;
 
   /** Exported shape for checks: where we are in the scan cycle, from the clock alone. */
   // Three missed cycles. One late scan is weather; three is a stopped scanner.
   const LATE_AFTER_MS = 3 * SCAN_EVERY_MS;
 
-  // The scanner's schedule: the hub starts it every 10 minutes from 9:30 to 16:00
+  // The scanner's schedule: the hub starts it every 5 minutes from 9:30 to 16:00
   // Eastern on weekdays (src/runner.ts). Outside that window no scan is due, and
   // calling the scanner late then is a false alarm. Holidays are not known here,
   // so on a holiday this can still say "no recent scan", which is true.
@@ -1291,7 +1310,7 @@
     return day >= 1 && day <= 5 && mins >= 570 && mins < 990; // to 16:30, so the last run can land
   }
 
-  function scanClock(now, generatedAt, isOpen) {
+  function scanClock(now, generatedAt, isOpen, nextOpen) {
     const at = typeof generatedAt === "string" && /[Tt ].*(?:[Zz]|[+-]\d{2}:?\d{2})$/.test(generatedAt)
       ? Date.parse(generatedAt) : NaN;
     if (!Number.isFinite(at) || at > now) return { state: "unknown", since: null, until: null, fraction: 0 };
@@ -1299,7 +1318,8 @@
     // isOpen is what the LAST scan saw, not what is true now. A Saturday scan still
     // says closed on Monday, so trusting it hides a stopped scanner behind a calm
     // "market closed". Only treat closed as closed while the scan is still recent.
-    if (isOpen === false && since * 1000 < LATE_AFTER_MS) return { state: "closed", since, until: null, fraction: 0 };
+    const reopen = typeof nextOpen === "string" && /[Tt ].*(?:[Zz]|[+-]\d{2}:?\d{2})$/.test(nextOpen) ? Date.parse(nextOpen) : NaN;
+    if (isOpen === false && ((Number.isFinite(reopen) && reopen > now) || since * 1000 < LATE_AFTER_MS)) return { state: "closed", since, until: null, fraction: 0 };
     const until = Math.ceil((at + SCAN_EVERY_MS - now) / 1000);
     // A scan can land a little late, which is not worth shouting about. A scan that
     // has not landed in three cycles has stopped, and saying "due now" then implies
@@ -1342,7 +1362,7 @@
   function tickScanClock() {
     const host = view.querySelector("[data-scan-clock]");
     if (!host || !S) return;
-    const clock = scanClock(Date.now(), S.radar?.generated_at, S.radar?.market?.is_open);
+    const clock = scanClock(Date.now(), S.radar?.generated_at, S.radar?.market?.is_open, S.radar?.market?.next_open);
     const next = host.querySelector("[data-scan-next]");
     const elapsed = host.querySelector("[data-scan-elapsed]");
     const ring = host.querySelector("[data-scan-ring]");
@@ -1889,6 +1909,28 @@
       return `<li data-state="${state}">${esc(words)}</li>`;
     }).join("")}</ul>${r ? "" : `<p class="fine">Not run through the bench yet (job #36).</p>`}`;
   }
+  function labPublicationStatus(r) {
+    const stamp = (v) => {
+      const n = typeof v === "number" ? v : zonedMs(v);
+      return n !== null && Number.isFinite(n) && n > 0 ? new Date(n).toISOString().replace("T", " ").replace(/\.\d{3}Z$/, " UTC") : "not reported";
+    };
+    const note = r?.problem ? `<p class="banner">Showing the last good report. ${esc(r.problem)}</p>`
+      : r?.unavailable ? `<p class="banner">${esc(r.unavailable)}</p>` : "";
+    return `${note}<p class="meta">Breakout publication: ${esc(stamp(r?.generated_at))}. Last successful read: ${esc(stamp(r?.read_at))}. Last attempted read: ${esc(stamp(r?.last_attempt_at))}.</p>
+      <p class="fine">A newer publication or read is not proof of a newer trade observation or better performance. Rolling study windows and symbol lists may differ.</p>`;
+  }
+
+  function labLatestPanel() {
+    const r = S.research;
+    return `<section class="section"><h2>Latest published research</h2>
+      ${r?.headline ? `<p class="lead">${esc(r.headline)}</p>` : `<p class="sub">No readable breakout results yet.</p>`}
+      ${r?.window?.start ? `<p class="meta">Reported study window: ${esc(r.window.start)} to ${esc(r.window.end || "unknown")}, ${esc(r.symbols_studied ?? "unknown")} symbols. This is not proof of complete bar coverage.</p>` : ""}
+      ${labPublicationStatus(r)}
+      ${(r?.swing?.signals?.sleeves || []).map(x => `<p class="meta">Slow lab ${esc(x.symbol)}: ${esc(x.signal || "unknown")} as of ${esc(x.as_of || "unknown date")}.</p>`).join("")}
+      ${r?.swing?.problem ? `<p class="banner">Slow lab: ${esc(r.swing.problem)}</p>` : ""}
+      <div class="actions"><button type="button" class="btn" id="lab-refresh">Read the lab again</button><button type="button" class="btn" data-tab-link="research">Full research results</button></div></section>`;
+  }
+
   function renderLab() {
     const nb = S.notebook || { experiments: [], lessons: [] };
     const cols = STAGE_ORDER.map(([stage, label]) => {
@@ -1902,6 +1944,7 @@
     const lessons = (nb.lessons || []).map((l) => `<li>${esc(l.text)}${l.confirmed ? "" : " <small>(not yet confirmed)</small>"}</li>`).join("");
     return `<section class="section lab-page"><h1 class="page-title">Lab</h1>
       <p class="sub">Every idea moves left to right. Nothing reaches Paper without passing the rules below, and nothing reaches real money without weeks on Paper.</p>
+      ${labLatestPanel()}
       <div class="pipe">${cols}</div>
       ${retired.length ? `<details class="gloss"><summary>Retired and lessons (${retired.length})</summary><ul>${retired.map((e) => `<li><b>${esc(e.title)}</b>: ${esc(e.retired_reason || e.result_summary || e.claim)}</li>`).join("")}</ul></details>` : ""}
     </section>
@@ -2157,9 +2200,8 @@
       <p class="meta">No scan has reached the hub yet.</p></section>`;
     const when = v.age_minutes === null ? "at an unknown time" : v.age_minutes < 1 ? "less than a minute ago" : v.age_minutes === 1 ? "a minute ago" : v.age_minutes < 90 ? `${v.age_minutes} minutes ago` : `${Math.round(v.age_minutes / 60)} hours ago`;
     const phase = v.market?.phase ? esc(v.market.phase) : "unknown";
-    const head = v.candidate_count === 0
-      ? `Nothing passed your gates in that scan. That is the usual answer, and it is the rules working rather than failing.`
-      : `${v.candidate_count} ${v.candidate_count === 1 ? "name" : "names"} passed your gates in that scan.`;
+    const coverage = scanCoverageStatus(v);
+    const head = coverage.title + ". " + coverage.detail;
     const cards = (v.candidates || []).map((c) => `<article class="ai">
         <h3>${esc(c.symbol)}${c.price === null ? "" : ` · ${price(c.price)}`}</h3>
         <p class="meta">${[c.stage, c.setup, c.confirmation].filter(Boolean).map(esc).join(" · ") || "No stage reported."}</p>
@@ -2176,7 +2218,7 @@
       </article>`).join("");
     return `<section class="section"><h2>Live radar</h2>
         <p class="sub">What your watcher saw in the market, ${esc(when)}. Market was ${phase}.</p>
-        <p class="lead">${head}</p>
+        <p class="lead">${esc(head)}</p>
         ${v.stale ? `<p class="banner">This scan is ${esc(when)}, so it is history rather than what is happening now.</p>` : ""}
         ${v.note ? `<p class="meta">${esc(v.note)}</p>` : ""}
         ${cards}
@@ -2352,12 +2394,13 @@
     if (!r || r.unavailable) {
       return desk + radarPanel() + labCard() + `<section class="section"><h2>Your breakout lab</h2>
         <p class="sub">The hub reads the results your watcher publishes, so every trade idea here can be checked against your own history.</p>
-        <p class="banner">${esc(r?.unavailable || "Not read yet.")}</p>
+        ${labPublicationStatus(r)}
         <div class="actions"><button type="button" class="btn" id="lab-refresh">Try again</button></div></section>` + shortsOptionsPanel();
     }
     const age = r.age_days === null ? "" : r.age_days === 0 ? "today" : r.age_days === 1 ? "yesterday" : `${r.age_days} days ago`;
     return desk + radarPanel() + `<section class="section"><h2>Your breakout lab</h2>
         <p class="sub">What your own rules actually did, replayed over past market days. This is where a trade idea gets checked against evidence instead of opinion.</p>
+        ${labPublicationStatus(r)}
         <p class="lead">${esc(r.headline)}</p>
         ${budgetCard(r.budget_replay)}
         ${r.stale ? `<p class="banner">The lab last ran ${esc(age)}. These findings are getting old, so the market it studied may not be the one you are trading.</p>` : ""}
@@ -2563,7 +2606,7 @@
       trades: [S.plans, S.plan_gates, S.journal, [...openHistories], Object.keys(historyCache).length, Math.floor(minute / 5)],
       research: [S.research, S.notebook, S.radar, S.board?.snapshot?.positions, researchSymbol, researchCategory, Math.floor(minute / 5)],
       rules: [S.rules],
-      lab: [S.notebook, S.jobs, S.research?.read_at, minute],
+      lab: [S.notebook, S.jobs, S.research, minute],
       more: [],
       ais: [S.connections, S.connector_address, S.helpers, Math.floor(minute / 5)],
     };
@@ -2731,7 +2774,10 @@
 
   async function refresh(force) {
     try {
-      S = await api("/api/state");
+      const nextState = await api("/api/state");
+      const existingAttempt = S?.research?.last_attempt_at ?? 0;
+      if (existingAttempt > (nextState.research?.last_attempt_at ?? 0)) nextState.research = S.research;
+      S = nextState;
       if (jobsPaged) {
         // Refresh every page already opened, so a remote handoff cannot stay hidden in a stale card.
         const through = Math.max(0, ...extraJobs.map(t=>t.id));
@@ -2938,8 +2984,21 @@
       return act(() => api(`/api/connections/${encodeURIComponent(t.dataset.disconnect)}/disconnect`, {}), `${t.dataset.name} is disconnected`);
     }
     if (t.id === "lab-refresh") {
+      if (labRefreshRunning) return;
+      labRefreshRunning = true;
       t.disabled = true;
-      return act(async () => { S.research = await api("/api/research/refresh", {}); }, "Lab read again");
+      try {
+        const result = await api("/api/research/refresh", {});
+        S.research = result;
+        render(true);
+        toast(result.problem || result.unavailable ? "Lab refresh did not replace the last good report." : "Lab source read again. Publication may be unchanged.", Boolean(result.problem || result.unavailable));
+      } catch (e) {
+        toast(e.message, true);
+        if (t.isConnected) t.disabled = false;
+      } finally {
+        labRefreshRunning = false;
+      }
+      return;
     }
     if (t.dataset.helper) {
       t.disabled = true;

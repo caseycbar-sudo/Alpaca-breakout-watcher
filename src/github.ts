@@ -37,6 +37,10 @@ async function part<T>(fn: () => Promise<T>): Promise<{ ok: true; items: T } | {
 }
 
 export async function fetchSnapshot(env: Env, nowMs: number, fetcher: typeof fetch = fetch) {
+  if (env.HUB_ENV === "preview") {
+    const blocked = { ok: false as const, error: "TEST COPY: live GitHub reports are disabled." };
+    return { fetched_at: new Date(nowMs).toISOString(), watcher_runs: blocked, hub_commits: blocked, hub_open_prs: blocked, watcher_note: blocked.error };
+  }
   const watcher_runs = env.GITHUB_RUN_TOKEN
     ? await part(async () => {
         const body = (await get(`${WATCHER}/actions/runs?per_page=10`, env.GITHUB_RUN_TOKEN, fetcher)) as Json;
@@ -73,6 +77,7 @@ export async function fetchSnapshot(env: Env, nowMs: number, fetcher: typeof fet
 }
 
 export async function snapshot(env: Env, nowMs: number, fetcher: typeof fetch = fetch) {
+  if (env.HUB_ENV === "preview") return fetchSnapshot(env, nowMs, fetcher);
   const cached = await getSetting(env, KEY).catch(() => null);
   if (cached) {
     const parsed = JSON.parse(cached);
@@ -92,6 +97,7 @@ const DEFAULT_REF: Record<RepoName, string> = { watcher: "main", hub: "trading-h
 const MAX_CHARS = 60_000;
 
 async function repoGet(env: Env, repo: RepoName, path: string, fetcher: typeof fetch = fetch): Promise<any> {
+  if (env.HUB_ENV === "preview") throw new Error("TEST COPY: live repository reads are disabled.");
   const url = `${API}/${REPOS[repo]}${path}`;
   try {
     return await get(url, env.GITHUB_RUN_TOKEN, fetcher);
