@@ -43,6 +43,23 @@ export interface Actor {
   scopes: string[];
 }
 
+// Casey's answer #1037: "Treat Grok bot as Grok (link them)". A connection he
+// approved under the older name acts as the team member, with the scopes that
+// grant already had. Only names he has linked belong here; nothing is guessed.
+const LINKED_AGENTS: Record<string, { id: string; name: string }> = {
+  "grok-bot": { id: "grok", name: "Grok" },
+};
+
+/** The team member behind an id, so a linked name never counts as a second AI. */
+export function linkedAgent(id: string, name = id): { id: string; name: string } {
+  return Object.hasOwn(LINKED_AGENTS, id) ? LINKED_AGENTS[id] : { id, name };
+}
+
+/** Same worker? Rows saved before the link still carry the old id. */
+export function sameAgent(a: string, b: string): boolean {
+  return linkedAgent(a).id === linkedAgent(b).id;
+}
+
 export class HubError extends Error {
   constructor(
     public status: number,

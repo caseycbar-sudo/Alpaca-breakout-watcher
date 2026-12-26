@@ -3,7 +3,7 @@
 import { env as rawEnv, exports } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
 import { TOOL_NAMES } from "../src/mcp";
-import { sha256 } from "../src/util";
+import { linkedAgent, sha256 } from "../src/util";
 
 const env = rawEnv as any;
 const BASE = "https://hub.test";
@@ -265,6 +265,27 @@ describe("the AI door", () => {
     const c = await connect("Some App", { agent: "other", agent_other: "Gemini", scope: ["hub:chat"] });
     const access = await token(c);
     expect((await tool(access, "start_here")).data.you).toMatchObject({ name: "Gemini", id: "gemini" });
+  });
+
+  it("treats Grok bot as Grok, for a new connection and one approved before the link", async () => {
+    const before = await tool(grok, "create_task", { title: "Linked identity", description: "Test", acceptance: "Test", owner_id: "", reviewer_id: "chatgpt", next_action: "Accept", idempotency_key: "linked-job" });
+    await env.DB.prepare("UPDATE tasks SET owner_id='grok', status='proposed' WHERE id=?1").bind(before.data.task.id).run();
+    const c = await connect("Some bot", { agent: "other", agent_other: "Grok bot", scope: ["hub:chat", "hub:log"] });
+    const access = await token(c);
+    expect((await tool(access, "start_here")).data.you).toMatchObject({ name: "Grok", id: "grok" });
+    const accepted = await tool(access, "update_task", { id: before.data.task.id, expected_version: before.data.task.version, action: "accept", note: "Taking it." });
+    expect(accepted.data.task).toMatchObject({ owner_id: "grok", status: "ready" });
+    expect(linkedAgent("grok-bot", "Grok bot")).toEqual({ id: "grok", name: "Grok" });
+    expect(linkedAgent("gemini", "Gemini")).toEqual({ id: "gemini", name: "Gemini" });
+    expect(linkedAgent("constructor", "Constructor")).toEqual({ id: "constructor", name: "Constructor" });
+    // Leave one Grok connection behind, so the disconnect test below still means what it says.
+    const state = (await (await call("/api/state", { headers: asCasey() })).json()) as any;
+    const groks = state.connections.filter((x: any) => x.agent_id === "grok");
+    expect(groks).toHaveLength(2);
+    const added = groks.find((g: any) => g.may.length === 3)!; // read, chat and log; the first Grok has all four
+    expect((await post(`/api/connections/${added.grant_id}/disconnect`, {})).status).toBe(200);
+    expect((await mcp(access, "tools/list")).status).toBe(401);
+    expect((await mcp(grok, "tools/list")).status).toBe(200);
   });
 
   it("does nothing when Casey says no", async () => {

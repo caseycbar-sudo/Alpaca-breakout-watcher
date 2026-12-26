@@ -6,7 +6,7 @@
 // hub can say so. It only points at the message; it never closes a job itself,
 // because reading a verdict out of free text can be wrong.
 
-import type { Env } from "./util";
+import { type Env, sameAgent } from "./util";
 
 export type Verdict = "pass" | "follow_up";
 
@@ -118,7 +118,7 @@ export async function approvedInChat(env: Env): Promise<ChatSignoff[]> {
     for (const [id, verdict] of chatVerdicts(m.body)) {
       const job = jobs.get(id);
       if (!job || m.created_at < job.since) continue;
-      if (m.author_id !== job.reviewer_id && m.author_id !== "casey") continue;
+      if (!sameAgent(m.author_id, job.reviewer_id) && m.author_id !== "casey") continue;
       latest.set(id, { verdict, message: m });
     }
   }
