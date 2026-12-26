@@ -28,6 +28,19 @@ export const CAVEAT =
   "Amounts are the reported range, not an exact dollar figure.";
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** A real calendar day written YYYY-MM-DD. Rejects 2026-02-30, 2026-13-01 and other shapes. */
+export function isCalendarDate(value: string): boolean {
+  if (!DATE.test(value)) return false;
+  const [y, m, d] = value.split("-").map(Number);
+  const t = new Date(Date.UTC(y, m - 1, d));
+  return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d;
+}
+
+function filerLabel(name: string): string {
+  return name.trim().slice(0, 60) || "unnamed filer";
+}
+
 const TICKER = /^[A-Z][A-Z0-9.]{0,9}$/;
 
 export interface DisclosureRow {
@@ -113,11 +126,16 @@ async function rowId(parts: string[]): Promise<string> {
  */
 export async function rowsFromCsv(text: string): Promise<DisclosureRow[]> {
   const table = parseCsv(text.replace(/^\uFEFF/, ""));
-  if (table.length < 2) return [];
-  const header = table[0].map((h) => h.trim());
+  const header = (table[0] ?? []).map((h) => h.trim());
   const col = (name: string) => header.indexOf(name);
   const need = ["filer_name", "chamber", "transaction_date", "filing_date", "ticker", "security_type", "transaction_type", "amount_range", "filing_url"];
-  if (need.some((name) => col(name) < 0)) return [];
+  // A 200 response that is not the disclosure CSV (an HTML error page, a blank
+  // body, or a CSV missing columns) must not be read as "no filings", or the
+  // stored rows would be wiped. A real CSV with only the header is a valid
+  // empty feed and still returns no rows.
+  if (need.some((name) => col(name) < 0)) {
+    throw new Error("The disclosure copy was not the expected CSV, so the stored rows were kept.");
+  }
   const at = (cells: string[], name: string) => (cells[col(name)] ?? "").trim();
 
   const seen = new Set<string>();
@@ -130,7 +148,15 @@ export async function rowsFromCsv(text: string): Promise<DisclosureRow[]> {
     if (!TICKER.test(symbol)) continue;
     const traded_on = at(cells, "transaction_date");
     const filed_on = at(cells, "filing_date");
-    if (!DATE.test(traded_on) || !DATE.test(filed_on)) continue;
+    // A stock row whose dates are not real calendar dates, or whose filing comes
+    // before the trade, means the copy is damaged. Fail the whole refresh so the
+    // stored rows stay, instead of quietly dropping the row or showing it.
+    if (!isCalendarDate(traded_on) || !isCalendarDate(filed_on)) {
+      throw new Error(`The disclosure copy has a date that is not a real calendar date (${filerLabel(at(cells, "filer_name"))}: traded "${traded_on}", filed "${filed_on}"), so the stored rows were kept.`);
+    }
+    if (filed_on < traded_on) {
+      throw new Error(`The disclosure copy has a filing dated before its trade (${filerLabel(at(cells, "filer_name"))}: traded ${traded_on}, filed ${filed_on}), so the stored rows were kept.`);
+    }
     const who = at(cells, "filer_name").slice(0, 120);
     if (!who) continue;
     const chamber = at(cells, "chamber").toLowerCase() === "senate" ? "Senate" : "House";

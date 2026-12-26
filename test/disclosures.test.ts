@@ -55,6 +55,97 @@ describe("congressional disclosure rows", () => {
     expect(view.items).toHaveLength(4);
   });
 
+  it("treats a header-only CSV as a valid empty feed but rejects a non-CSV body", async () => {
+    const headerOnly = CSV.split("\n")[0];
+    expect(await disclosures.rowsFromCsv(headerOnly)).toEqual([]);
+    await expect(disclosures.rowsFromCsv("<!DOCTYPE html><html><body>Service unavailable</body></html>")).rejects.toThrow(/not the expected CSV/);
+    await expect(disclosures.rowsFromCsv("")).rejects.toThrow(/not the expected CSV/);
+    await expect(disclosures.rowsFromCsv("name,value\nfoo,bar")).rejects.toThrow(/not the expected CSV/);
+  });
+
+  it("keeps the stored rows when a 200 response is not the disclosure CSV", async () => {
+    await env.DB.prepare(`DELETE FROM disclosures`).run();
+    await env.DB.prepare(`DELETE FROM settings WHERE key IN ('disclosures_last_run', 'disclosures_poll_lock')`).run();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(CSV, { status: 200 })));
+    const now = Date.parse("2026-12-13T12:00:00Z");
+    expect((await disclosures.poll(env, now)).stored).toBe(4);
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("<html><body>Bad gateway</body></html>", { status: 200, headers: { "Content-Type": "text/html" } })));
+    const bad = await disclosures.poll(env, now + 6 * 60 * 60 * 1000 + 1);
+    expect(bad.error).toMatch(/not the expected CSV/);
+    const view = await disclosures.view(env);
+    expect(view.state).toBe("failed");
+    expect(view.items).toHaveLength(4);
+  });
+
+  it("treats a header-only CSV as a valid empty feed when polling", async () => {
+    await env.DB.prepare(`DELETE FROM disclosures`).run();
+    await env.DB.prepare(`DELETE FROM settings WHERE key IN ('disclosures_last_run', 'disclosures_poll_lock')`).run();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(CSV.split("\n")[0] + "\n", { status: 200 })));
+    const saved = await disclosures.poll(env, Date.parse("2026-12-13T12:00:00Z"));
+    expect(saved.error).toBeNull();
+    expect(saved.stored).toBe(0);
+    expect((await disclosures.view(env)).state).toBe("empty");
+  });
+
+  it("keeps the stored rows when a 200 response is blank or is missing columns", async () => {
+    const now = Date.parse("2026-12-13T12:00:00Z");
+    for (const body of ["", "   \n", "filer_name,chamber,ticker\nAda House,house,NVDA"]) {
+      await env.DB.prepare(`DELETE FROM disclosures`).run();
+      await env.DB.prepare(`DELETE FROM settings WHERE key IN ('disclosures_last_run', 'disclosures_poll_lock')`).run();
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(CSV, { status: 200 })));
+      expect((await disclosures.poll(env, now)).stored).toBe(4);
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(body, { status: 200 })));
+      const bad = await disclosures.poll(env, now + 6 * 60 * 60 * 1000 + 1);
+      expect(bad.error).toMatch(/not the expected CSV/);
+      const view = await disclosures.view(env);
+      expect(view.state).toBe("failed");
+      expect(view.items).toHaveLength(4);
+    }
+  });
+
+  it("accepts only real calendar dates written YYYY-MM-DD", () => {
+    for (const ok of ["2026-11-05", "2024-02-29", "2026-12-31"]) expect(disclosures.isCalendarDate(ok)).toBe(true);
+    for (const bad of ["2026-02-30", "2026-13-01", "2026-00-10", "2026-04-31", "2025-02-29", "11/05/2026", "2026-1-5", "", "2026-11-05T00:00:00Z"]) {
+      expect(disclosures.isCalendarDate(bad)).toBe(false);
+    }
+  });
+
+  it("keeps the stored rows when a stock row has an impossible date or a filing before its trade", async () => {
+    const header = CSV.split("\n")[0];
+    const row = (traded: string, filed: string) =>
+      `Fay House,house,D,CA,${traded},${filed},0,No,AAPL,Apple,stock,Purchase,$1,001 - $15,000,1001,15000,https://disclosures-clerk.house.gov/q.pdf`;
+    const cases: [string, string, RegExp][] = [
+      ["2026-02-30", "2026-03-05", /not a real calendar date/],
+      ["2026-13-01", "2026-12-20", /not a real calendar date/],
+      ["2026-11-05", "2025-02-29", /not a real calendar date/],
+      ["11/05/2026", "2026-12-01", /not a real calendar date/],
+      ["", "2026-12-01", /not a real calendar date/],
+      ["2026-12-10", "2026-12-08", /filing dated before its trade/],
+    ];
+    const now = Date.parse("2026-12-13T12:00:00Z");
+    for (const [traded, filed, reason] of cases) {
+      await env.DB.prepare(`DELETE FROM disclosures`).run();
+      await env.DB.prepare(`DELETE FROM settings WHERE key IN ('disclosures_last_run', 'disclosures_poll_lock')`).run();
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(CSV, { status: 200 })));
+      expect((await disclosures.poll(env, now)).stored).toBe(4);
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response([header, row(traded, filed)].join("\n"), { status: 200 })));
+      const bad = await disclosures.poll(env, now + 6 * 60 * 60 * 1000 + 1);
+      expect(bad.error).toMatch(reason);
+      expect(bad.error).toMatch(/stored rows were kept/);
+      const view = await disclosures.view(env);
+      expect(view.state).toBe("failed");
+      expect(view.items).toHaveLength(4);
+    }
+  });
+
+  it("still accepts a filing made on the same day as the trade", async () => {
+    const header = CSV.split("\n")[0];
+    const same = "Fay House,house,D,CA,2026-12-10,2026-12-10,0,No,AAPL,Apple,stock,Purchase,$1,001 - $15,000,1001,15000,https://disclosures-clerk.house.gov/q.pdf";
+    const rows = await disclosures.rowsFromCsv([header, same].join("\n"));
+    expect(rows.map((r) => r.symbol)).toEqual(["AAPL"]);
+  });
+
   it("does not fetch from the test copy", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
