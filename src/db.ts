@@ -41,6 +41,14 @@ export async function setSetting(env: Env, key: string, value: string): Promise<
     .run();
 }
 
+/** Compare-and-set a setting without a lost update between competing readers. */
+export async function replaceSettingIfUnchanged(env: Env, key: string, before: string | null, value: string): Promise<boolean> {
+  const result = before === null
+    ? await env.DB.prepare("INSERT INTO settings (key,value) VALUES (?1,?2) ON CONFLICT(key) DO NOTHING").bind(key,value).run()
+    : await env.DB.prepare("UPDATE settings SET value=?2 WHERE key=?1 AND value=?3").bind(key,value,before).run();
+  return result.meta.changes === 1;
+}
+
 // ---------------------------------------------------------------- presence
 
 export async function touchAgent(env: Env, actor: Actor, action: string): Promise<void> {
