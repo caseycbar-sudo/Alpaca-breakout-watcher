@@ -29,7 +29,7 @@ import { handleMcp } from "./mcp";
 import * as pages from "./pages";
 import * as tasks from "./tasks";
 import * as status from "./status";
-import { type Actor, type Env, HubError, SCOPES, SCOPE_WORDS, json , ownerOnly } from "./util";
+import { type Actor, type Env, HubError, SCOPES, SCOPE_WORDS, json, linkedAgent, ownerOnly } from "./util";
 
 // Master build: everything the pre-trade gate needs, read once.
 const KEYWORDS_SETTING = "news_keywords";
@@ -96,7 +96,8 @@ const apiHandler = {
       return json({ error: "invalid_token", error_description: "This connection has no identity. Reconnect it from the hub." }, 401);
     }
     // Identity and permissions come from the verified grant, never from anything the caller sends.
-    const actor: Actor = { kind: "agent", id: agentId, name: agentName, scopes: anyCtx.auth?.scope ?? [] };
+    // linkedAgent maps an older approved name to its team member, so Casey need not reconnect.
+    const actor: Actor = { kind: "agent", ...linkedAgent(agentId, agentName), scopes: anyCtx.auth?.scope ?? [] };
     return handleMcp(request, env, ctx, actor);
   },
 };
@@ -274,6 +275,7 @@ async function authorizeRoute(request: Request, env: HubEnv, url: URL): Promise<
       if (!agentId || agentId === OWNER_ID || agentId === "hub" || agentId === assistant.ASSISTANT_ID) {
         return pages.messagePage("Name the AI", "Go back and say which AI this is, then connect again from the AI's settings.", 400);
       }
+      ({ id: agentId, name: agentName } = linkedAgent(agentId, agentName));
     }
     const chosen = new Set(form.getAll("scope").map(String).filter((s) => (SCOPES as readonly string[]).includes(s)));
     chosen.add("hub:read"); // every connection needs to read; the checkbox is locked on.
@@ -311,12 +313,13 @@ async function connections(env: HubEnv) {
   const seen = await db.agentsSeen(env);
   return grants.items
     .map((g) => {
-      const agentId = String(g.metadata?.agentId ?? "");
+      const linked = linkedAgent(String(g.metadata?.agentId ?? ""), String(g.metadata?.agentName ?? "Unnamed AI"));
+      const agentId = linked.id;
       const last = seen.find((s) => s.agent_id === agentId);
       return {
         grant_id: g.id,
         agent_id: agentId,
-        agent_name: String(g.metadata?.agentName ?? "Unnamed AI"),
+        agent_name: linked.name,
         connected_at: g.createdAt * 1000,
         may: SCOPES.filter((s) => g.scope.includes(s)).map((s) => SCOPE_WORDS[s]),
         last_seen: last?.last_seen ?? null,

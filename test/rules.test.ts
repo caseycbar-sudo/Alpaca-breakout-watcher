@@ -114,6 +114,15 @@ describe("trade plans", () => {
     await rejects(db.savePlan(env, grok, { ...idea, size_dollars: 41 }), "over_limit");
   });
 
+  it("does not let Grok review a plan it wrote as Grok bot, but does let it edit one", async () => {
+    const { plan } = await db.savePlan(env, { ...grok, id: "grok-bot", name: "Grok bot" }, idea);
+    await rejects(db.reviewPlan(env, grok, { id: plan.id, verdict: "reviewed" }), "own_plan");
+    await expect(db.savePlan(env, grok, { id: plan.id, why: "Same worker, new name" })).resolves.toBeTruthy();
+    await rejects(db.savePlan(env, claude, { id: plan.id, why: "Not mine" }), "not_author");
+    await env.DB.prepare("DELETE FROM plan_events WHERE plan_id=?1").bind(plan.id).run();
+    await env.DB.prepare("DELETE FROM plans WHERE id=?1").bind(plan.id).run();
+  });
+
   it("needs a second AI to review, then Casey to approve", async () => {
     const { plan } = await db.savePlan(env, grok, idea);
     expect(plan.symbol).toBe("SPY");

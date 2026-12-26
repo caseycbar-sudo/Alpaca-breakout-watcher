@@ -9,11 +9,13 @@ import {
   type Env,
   HubError,
   clampInt,
+  linkedAgent,
   now,
   numOrNull,
   timeOrNull,
   ownerOnly,
   requireScope,
+  sameAgent,
   textOrNull,
 } from "./util";
 
@@ -65,7 +67,13 @@ export async function agentsSeen(env: Env) {
   const { results } = await env.DB.prepare(
     `SELECT agent_id, agent_name, last_seen, last_action FROM agent_seen ORDER BY last_seen DESC`,
   ).all<{ agent_id: string; agent_name: string; last_seen: number; last_action: string | null }>();
-  return results;
+  // Newest first, so a linked name's older row folds into its team member.
+  const byAgent = new Map<string, (typeof results)[number]>();
+  for (const row of results) {
+    const who = linkedAgent(row.agent_id, row.agent_name);
+    if (!byAgent.has(who.id)) byAgent.set(who.id, { ...row, agent_id: who.id, agent_name: who.name });
+  }
+  return [...byAgent.values()];
 }
 
 // -------------------------------------------------------------------- chat
@@ -868,7 +876,7 @@ export async function savePlan(env: Env, actor: Actor, input: Record<string, unk
   const holdingFactsChanged = kind === "existing_holding" && HOLDING_FACTS.some((f) => f in changes);
   const materialChanged = MATERIAL.some((f) => f in changes) || kindChanged || holdingFactsChanged;
   const contentOnly = Object.keys(changes).some((f) => ["what_we_see", "why", "wrong_if", "good_until", "sources", ...MATERIAL].includes(f));
-  if (contentOnly && actor.kind === "agent" && actor.id !== existing.author_id && existing.order_state === "none") {
+  if (contentOnly && actor.kind === "agent" && !sameAgent(actor.id, existing.author_id) && existing.order_state === "none") {
     // Another AI may add outcome and order details, but the idea itself belongs to its author.
     throw new HubError(403, "not_author", `Only ${existing.author_name}, who wrote plan ${existing.id}, can change the idea itself. You can review it with review_plan.`);
   }
@@ -930,7 +938,7 @@ export async function reviewPlan(env: Env, actor: Actor, input: Record<string, u
   const verdict = String(input.verdict ?? "");
   const comment = textOrNull(input.comment, 2000);
   if (verdict !== "reviewed" && verdict !== "objected") throw new HubError(400, "bad_review", `verdict must be "reviewed" or "objected".`);
-  if (actor.id === plan.author_id) {
+  if (sameAgent(actor.id, plan.author_id)) {
     throw new HubError(403, "own_plan", "A plan cannot be reviewed by the one who wrote it. Another AI or Casey has to look at it.");
   }
   // "Too late" means an order is already out and a review cannot change it. An
@@ -1085,7 +1093,7 @@ export async function withdrawDecision(env: Env, actor: Actor, id: unknown) {
   requireScope(actor, "hub:log");
   const row = await env.DB.prepare(`SELECT * FROM decisions WHERE id = ?1`).bind(Number(id)).first<DecisionRow>();
   if (!row) throw new HubError(404, "no_such_decision", "That question no longer exists.");
-  if (actor.kind !== "owner" && row.author_id !== actor.id) throw new HubError(403, "not_author", "Only the one who asked a question, or Casey, can withdraw it.");
+  if (actor.kind !== "owner" && !sameAgent(row.author_id, actor.id)) throw new HubError(403, "not_author", "Only the one who asked a question, or Casey, can withdraw it.");
   if (row.status !== "open") throw new HubError(409, "already_settled", "That question has already been settled.");
   await env.DB.prepare(`UPDATE decisions SET status = 'withdrawn', answered_at = ?2 WHERE id = ?1`).bind(row.id, now()).run();
   return decisionOut({ ...row, status: "withdrawn" });
