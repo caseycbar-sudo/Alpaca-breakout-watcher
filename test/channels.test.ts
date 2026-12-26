@@ -61,6 +61,26 @@ describe("separate chats", () => {
     expect((await db.postMessage(env, grok, "same key game", "dup", "game")).id).toBe(b.id);
   });
 
+  it("keeps a trading key that looks like a game key apart from the real one, in either order", async () => {
+    const m1 = await db.postMessage(env, grok, "trading first", "game:x");
+    const g1 = await db.postMessage(env, grok, "game second", "x", "game");
+    expect(g1.id).not.toBe(m1.id);
+    expect(g1.channel).toBe("game");
+    const g2 = await db.postMessage(env, grok, "game first", "y", "game");
+    const m2 = await db.postMessage(env, grok, "trading second", "game:y");
+    expect(m2.id).not.toBe(g2.id);
+    expect(m2.channel).toBe("main");
+    const m3 = await db.postMessage(env, grok, "looks like a stored game key", "@game:grok:y");
+    expect(m3.channel).toBe("main");
+  });
+
+  it("still matches a trading retry saved before chats were split", async () => {
+    await env.DB.prepare("INSERT INTO messages (author_kind,author_id,author_name,body,created_at,idem_key) VALUES ('agent','grok','Grok','old',1,'grok:before')").run();
+    expect((await db.postMessage(env, grok, "old", "before")).body).toBe("old");
+    const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM messages WHERE idem_key='grok:before'").first<{ n: number }>();
+    expect(n?.n).toBe(1);
+  });
+
   it("refuses a chat that does not exist instead of guessing", async () => {
     await expect(db.postMessage(env, grok, "x", undefined, "trading2")).rejects.toMatchObject({ code: "bad_channel" });
     await expect(db.readChat(env, grok, { channel: "nope" })).rejects.toMatchObject({ code: "bad_channel" });

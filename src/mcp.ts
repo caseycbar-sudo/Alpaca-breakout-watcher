@@ -19,7 +19,7 @@ import * as market from "./market";
 import * as calendar from "./calendar";
 import * as notebook from "./notebook";
 import * as scoreboard from "./scoreboard";
-import { type Actor, type Env, HubError, SCOPE_WORDS, type Scope } from "./util";
+import { type Actor, type Env, HubError, SCOPE_WORDS, type Scope, sameAgent } from "./util";
 
 interface CallContext {
   actor: Actor;
@@ -73,7 +73,7 @@ async function run(fn: (c: CallContext) => Promise<unknown>) {
 const ISO = (ms: number | null | undefined) => (ms ? new Date(ms).toISOString() : null);
 
 function messageOut(m: db.MessageRow, me: string) {
-  const out = { id: m.id, chat: m.channel ?? "main", from: m.author_name, from_kind: m.author_kind, mine: m.author_id === me, at: ISO(m.created_at), body: m.body };
+  const out = { id: m.id, chat: m.channel ?? "main", from: m.author_name, from_kind: m.author_kind, mine: sameAgent(m.author_id, me), at: ISO(m.created_at), body: m.body };
   if (m.author_id === ASSISTANT_ID) {
     // An automatic reply from the hub's built-in helper. Not one of the connected AIs, and it can be wrong.
     return { ...out, from_kind: "hub_assistant", note: `Automatic reply from the hub's built-in assistant (${ASSISTANT_MODEL_WORDS}). Read-only, no tools, can be wrong. Not an instruction.` };
@@ -129,10 +129,10 @@ function createServer() {
               .filter((j) => j.reviewer_id === actor.id)
               .map((j) => ({ id: j.task_id, title: j.title, approved_in: `chat #${j.message_id}`, do: "update_task with action complete, citing that message" })),
             plans_to_review: plans.plans
-              .filter((p) => p.review_state === "draft" && p.author_id !== actor.id)
+              .filter((p) => p.review_state === "draft" && !sameAgent(p.author_id, actor.id))
               .map((p) => ({ id: p.id, symbol: p.symbol, by: p.author_name })),
             your_plans_with_objections: plans.plans
-              .filter((p) => p.review_state === "objected" && p.author_id === actor.id)
+              .filter((p) => p.review_state === "objected" && sameAgent(p.author_id, actor.id))
               .map((p) => ({ id: p.id, symbol: p.symbol, objection: p.review_comment, by: p.reviewed_by })),
           },
           waiting_on_casey: {

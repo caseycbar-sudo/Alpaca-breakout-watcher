@@ -189,18 +189,18 @@ const { scanClock, countdownWords, elapsedWords } = new Function(
 
 const T0 = Date.parse('2026-11-23T16:00:00Z');
 
-test('the countdown runs down over the ten minutes between scans', () => {
+test('the countdown runs down over the five minutes between scans', () => {
   const fresh = scanClock(T0, '2026-11-23T16:00:00Z', true);
-  assert.equal(fresh.until, 600);
-  assert.equal(countdownWords(fresh), 'Next scan in 10:00');
+  assert.equal(fresh.until, 300);
+  assert.equal(countdownWords(fresh), 'Next scan in 5:00');
   const later = scanClock(T0 + 137000, '2026-11-23T16:00:00Z', true);
-  assert.equal(countdownWords(later), 'Next scan in 7:43');
+  assert.equal(countdownWords(later), 'Next scan in 2:43');
   assert.ok(later.fraction > fresh.fraction);
 });
 
 test('the ring fills from empty to full across the cycle and never past it', () => {
   assert.equal(scanClock(T0, '2026-11-23T16:00:00Z', true).fraction, 0);
-  assert.equal(scanClock(T0 + 300000, '2026-11-23T16:00:00Z', true).fraction, 0.5);
+  assert.equal(scanClock(T0 + 150000, '2026-11-23T16:00:00Z', true).fraction, 0.5);
   assert.equal(scanClock(T0 + 1500000, '2026-11-23T16:00:00Z', true).fraction, 1);
 });
 
@@ -606,4 +606,25 @@ test('calendar distinguishes unavailable, stale, empty, partial and fresh withou
   assert.match(fresh, /first seen/);
   assert.match(fresh, /no bullish, bearish or trade recommendation labels/);
   assert.doesNotMatch(fresh, /\b(BUY|SELL|bullish signal|bearish signal)\b/);
+});
+
+test('closed refresh, market hold, unavailable coverage and partial discovery are distinct', () => {
+  const now = Date.parse('2026-11-23T16:00:00Z');
+  const base = { generated_at: '2026-11-23T15:58:00Z', candidate_count: 0, market: { is_open: true } };
+  const show = radar => render({ server_time: now, radar: { ...base, ...radar } });
+  const closed = show({ market: { is_open: false, next_open: '2026-11-24T14:30:00Z' } });
+  assert.match(closed, /Closed-session refresh/);
+  assert.doesNotMatch(closed, /Nothing passed|Scan finished: 0 matches/);
+  assert.match(show({}), /Coverage wasn&#39;t reported/);
+  const coverage = { symbols_scanned: 81, qualified: 0, rejected: 81, rejection_reasons: [{ reason: 'relative volume', count: 81 }], discovery_failures: [] };
+  assert.match(show({ coverage }), /Most failed: relative volume \(81\)/);
+  assert.match(show({ coverage: { ...coverage, discovery_failures: ['source unavailable'] } }), /Partial scan: 0 matches/);
+  assert.match(show({ coverage: { symbols_scanned: 0, market_filter: { passed: false, context: 'SPY below VWAP' } } }), /Market filter held the scan/);
+  assert.match(show({ coverage: { symbols_scanned: 0 } }), /No stocks evaluated/);
+});
+
+test('a dated closed-session receipt stays closed until the reported next open', () => {
+  const next = '2026-12-28T14:30:00Z';
+  assert.equal(scanClock(Date.parse('2026-12-25T16:30:00Z'), '2026-12-25T14:30:00Z', false, next).state, 'closed');
+  assert.equal(scanClock(Date.parse('2026-12-28T14:45:00Z'), '2026-12-25T14:30:00Z', false, next).state, 'late');
 });

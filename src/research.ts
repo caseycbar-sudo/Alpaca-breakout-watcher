@@ -446,7 +446,8 @@ export function summarize(raw: unknown, now = Date.now()): Summary {
 }
 
 interface Cached {
-  fetched_at: number;
+  fetched_at: number; // last successful read when summary exists
+  attempted_at?: number; // latest attempted retrieval, including failures
   summary?: Summary;
   problem?: string;
 }
@@ -525,27 +526,53 @@ async function readLab(env: Env, now: number): Promise<Cached> {
 /** The lab's findings, re-read at most once an hour unless you ask for fresh. */
 export async function getResearch(env: Env, opts: { refresh?: boolean } = {}): Promise<Cached & { from_cache: boolean }> {
   const now = Date.now();
-  const stored = await db.getSetting(env, CACHE_KEY);
-  if (!opts.refresh && stored) {
-    try {
-      const cached = JSON.parse(stored) as Cached;
-      if (now - cached.fetched_at < FRESH_FOR_MS) return { ...ageCached(cached, now), from_cache: true };
-    } catch {
-      // A damaged cache is not worth reporting; just read the lab again.
-    }
+  if (env.HUB_ENV === "preview") return {
+    fetched_at: now, attempted_at: now, from_cache: false,
+    problem: "TEST COPY: live research is disabled; no real lab results are loaded.",
+  };
+  const parseCache = (value: string | null): Cached | null => {
+    try { return value ? JSON.parse(value) as Cached : null; } catch { return null; }
+  };
+  const previous = parseCache(await db.getSetting(env, CACHE_KEY));
+  if (!opts.refresh && previous && now - (previous.attempted_at ?? previous.fetched_at) < FRESH_FOR_MS) {
+    return { ...ageCached(previous, now), from_cache: true };
   }
   const fresh = await readLab(env, now);
-  // Never let a failed read throw away findings that are still useful.
-  if (!fresh.summary && stored) {
-    try {
-      const cached = JSON.parse(stored) as Cached;
-      if (cached.summary) return { ...ageCached(cached, now), problem: fresh.problem, from_cache: true };
-    } catch {
-      // fall through to the failure below
+  // Compare and set against the current row, not the earlier read. Competing
+  // refreshes must not roll the publication or the recorded attempt backward.
+  for (let retry = 0; retry < 4; retry++) {
+    const raw = await db.getSetting(env, CACHE_KEY);
+    const current = parseCache(raw) ?? previous;
+    if (current && (current.attempted_at ?? current.fetched_at) > now) {
+      return { ...ageCached(current, now), from_cache: true };
+    }
+    const oldPublication = Date.parse(current?.summary?.generated_at ?? "");
+    const newPublication = Date.parse(fresh.summary?.generated_at ?? "");
+    let rejection = fresh.problem;
+    if (fresh.summary && current?.summary && Number.isFinite(oldPublication) &&
+        (!Number.isFinite(newPublication) || newPublication < oldPublication)) {
+      rejection = "The source returned an older or undated publication; keeping the newer report.";
+    }
+    const retain = Boolean((!fresh.summary || rejection) && current?.summary);
+    const next = retain && current
+      ? { ...ageCached(current, now), attempted_at: now, problem: rejection ?? "The lab results could not be read." }
+      : { ...fresh, attempted_at: now };
+    if (await db.replaceSettingIfUnchanged(env, CACHE_KEY, raw, JSON.stringify(next))) {
+      return { ...next, from_cache: retain };
     }
   }
-  await db.setSetting(env, CACHE_KEY, JSON.stringify(fresh));
-  return { ...fresh, from_cache: false };
+  // A busy cache is preferable to overwriting someone else's valid report.
+  const latest = parseCache(await db.getSetting(env, CACHE_KEY));
+  return latest ? { ...ageCached(latest, now), from_cache: true }
+    : { fetched_at: now, attempted_at: now, problem: "The lab cache changed during refresh; try again.", from_cache: false };
+}
+
+/** Shared HTTP shape: publication, successful retrieval and last attempt are distinct. */
+export function researchView(result: (Cached & { from_cache?: boolean }) | null) {
+  const last_attempt_at = result?.attempted_at ?? result?.fetched_at ?? null;
+  return result?.summary
+    ? { ...result.summary, read_at: result.fetched_at, last_attempt_at, problem: result.problem ?? null }
+    : { unavailable: result?.problem ?? "The lab's results have not been read yet.", last_attempt_at };
 }
 
 export async function forAgent(env: Env, actor: Actor, opts: { refresh?: boolean } = {}) {
@@ -555,6 +582,7 @@ export async function forAgent(env: Env, actor: Actor, opts: { refresh?: boolean
   return {
     ...result.summary,
     read_at: new Date(result.fetched_at).toISOString(),
+    last_attempt_at: new Date(result.attempted_at ?? result.fetched_at).toISOString(),
     how_to_use:
       "swing holds a second, separate study: twenty years of daily bars testing slow strategies, with its two trend readings. Treat it as the better-evidenced of the two labs and say which one a number came from. The legacy held_up field contains producer-selected promising patterns, not confirmed unseen successes. Read unseen_result and unseen metrics separately from the earlier validation sample; missing results are unknown and selection evidence labels do not prove an edge. Cite these findings when you write or review a plan. A plan whose stop or setup sits in stay_away_from should be objected to with the number quoted. Never present a backtest as a prediction, and never treat a finding as permission to trade. In what_moves_the_odds, use only entries with knowable_at_entry true as a reason to take or skip a trade; the rest describe what happened after the entry and cannot be used to choose one.",
     ...(result.problem ? { note: `Showing the last good read. ${result.problem}` } : {}),
