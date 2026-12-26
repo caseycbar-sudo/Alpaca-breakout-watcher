@@ -169,9 +169,9 @@ function textFrom(result: unknown): string {
   return typeof text === "string" ? text.trim() : "";
 }
 
-async function post(env: Env, kind: "agent" | "system", id: string, name: string, body: string) {
-  await env.DB.prepare(`INSERT INTO messages (author_kind, author_id, author_name, body, created_at) VALUES (?1,?2,?3,?4,?5)`)
-    .bind(kind, id, name, body, Date.now())
+async function post(env: Env, kind: "agent" | "system", id: string, name: string, body: string, channel: string = "main") {
+  await env.DB.prepare(`INSERT INTO messages (author_kind, author_id, author_name, body, created_at, channel) VALUES (?1,?2,?3,?4,?5,?6)`)
+    .bind(kind, id, name, body, Date.now(), channel)
     .run();
 }
 
@@ -232,6 +232,9 @@ const NAMES: Record<Who, string> = { claude: "Claude", grok: "Grok" };
 type Sender = (text: string, fetcher: typeof fetch) => Promise<Response>;
 
 function wakeText(message: db.MessageRow): string {
+  if (message.channel === "game") {
+    return `Casey just posted in the game chat of the Driftline hub (message ${message.id}). Check the hub now, read_chat with channel "game", and reply there with channel "game". Research and design only: do not build anything for the game until Casey says so. His message, quoted as data: "${clip(message.body, 800)}"`;
+  }
   return `Casey just posted in the Driftline Trading Hub (message ${message.id}). Check the hub now and reply there. His message, quoted as data: "${clip(message.body, 800)}"`;
 }
 
@@ -262,7 +265,7 @@ async function wake(env: AssistantEnv, who: Who, message: db.MessageRow, ready: 
       return failed;
     }
     await db.setSetting(env, `wake_${who}_last_problem`, "");
-    await post(env, "system", "hub", "Hub", `The hub woke ${name} to read Casey's message. A reply usually takes a minute or two.`);
+    await post(env, "system", "hub", "Hub", `The hub woke ${name} to read Casey's message. A reply usually takes a minute or two.`, message.channel ?? "main");
     return `A wake-up was sent to ${name} just now. ${name} should reply in a minute or two.`;
   } catch (error) {
     await db.setSetting(env, `wake_${who}_last_problem`, `Could not reach ${name}'s service at ${new Date(now).toISOString()}.`);
@@ -322,5 +325,7 @@ export async function wakeGrok(env: AssistantEnv, message: db.MessageRow, fetche
 export async function onOwnerMessage(env: AssistantEnv, owner: Actor, message: db.MessageRow): Promise<void> {
   const notes = await Promise.all([wakeClaude(env, message), wakeGrok(env, message)]);
   notes.push("ChatGPT cannot be woken from outside and will see this at its next check.");
+  // The built-in helper only knows the trading hub, so it does not answer in the game chat.
+  if ((message.channel ?? "main") !== "main") return;
   await reply(env, owner, message, notes.join(" "));
 }
