@@ -12,6 +12,7 @@ import * as assistant from "./assistant";
 import * as calendar from "./calendar";
 import * as market from "./market";
 import * as gate from "./gate";
+import { planCostEstimate } from "./plan-cost";
 import * as journal from "./journal";
 import * as auth from "./auth";
 import * as db from "./db";
@@ -404,6 +405,7 @@ async function apiRoute(request: Request, env: HubEnv, url: URL, ctx: ExecutionC
       calendar: macroCalendar,
       market: marketView ? { ...marketView, stand_down: gctx.stand_down } : (gctx.stand_down ? { stand_down: gctx.stand_down } : null),
       plan_gates: plansGates(plans.plans, gctx),
+      plan_costs: Object.fromEntries(plans.plans.map(p => [p.id, planCostEstimate(p, scan, Date.now())])),
       journal: journalView,
       news_keywords: keywords,
       research: research.researchView(lab),
