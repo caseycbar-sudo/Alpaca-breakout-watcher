@@ -961,7 +961,7 @@
         <div id="term-chart-fallback" class="chart-fallback" hidden></div>
         <div id="term-chart-empty" class="chart-empty">Waiting for historical data…</div>
       </div>
-      <p class="quiet small-copy" id="term-chart-note" role="status">Watching only. No trade recommendation.</p>
+      <p class="quiet small-copy" id="term-chart-note" role="status">Watching only. No trade recommendation. The Lab found this breakout setup lost money after costs.</p>
     </section>`;
   }
 
@@ -3291,10 +3291,45 @@
     const price = (v) => (typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN);
     const byTime = new Map();
     for (const b of Array.isArray(bars) ? bars : []) {
-      const time = Math.floor(Date.parse(b?.t) / 1000), value = price(b?.c);
-      if (Number.isFinite(time) && Number.isFinite(value) && value > 0) byTime.set(time,{time,value});
+      // Alpaca t is the interval START and c is its completed CLOSE. Plot the
+      // close at interval end, retaining provider start for the Eastern date.
+      const start = Math.floor(Date.parse(b?.t) / 1000), value = price(b?.c);
+      const time = start + 300;
+      if (Number.isFinite(start) && Number.isFinite(value) && value > 0) byTime.set(time,{time,value,start});
     }
     return [...byTime.values()].sort((a,b) => a.time-b.time);
+  }
+  // Stitch only actual observations. A completed bar supersedes every sample
+  // in its interval, including its exact close boundary. A sample in the same
+  // rendered second cannot be a distinct chart point and is also excluded.
+  function chartSeries(bars, samples) {
+    const etDay = ms => new Date(ms).toLocaleDateString("en-CA",{timeZone:"America/New_York"});
+    const lastBar = bars.at(-1);
+    const historyDay = lastBar ? etDay(lastBar.start*1000) : null;
+    const latestBars = bars.filter(r=>etDay(r.start*1000)===historyDay);
+    const byTime = new Map();
+    for (const r of samples) {
+      const time = Math.floor(r.t/1000);
+      if (Number.isFinite(time) && Number.isFinite(r.p) && r.p>0 && (!lastBar || time>lastBar.time)) {
+        const previous = byTime.get(time);
+        if (!previous || r.t>previous.t) byTime.set(time,{time,value:r.p,t:r.t});
+      }
+    }
+    const ordered = [...byTime.values()].sort((a,b)=>a.time-b.time);
+    const sampleDay = ordered.length ? etDay(ordered.at(-1).t) : null;
+    // A bar ending at midnight belongs to its provider START date. Do not
+    // draw a line between that prior date and a new day's sampled prices.
+    const hasBars = !!lastBar && (!sampleDay || sampleDay===historyDay);
+    const ticks = ordered.filter(r=>etDay(r.t)===sampleDay);
+    const rows = (hasBars?latestBars:[]).concat(ticks).map(({time,value})=>({time,value}));
+    return {rows,hasBars,hasTicks:!!ticks.length,firstObservedFrom:hasBars?latestBars[0].start:rows[0]?.time};
+  }
+  function chartNewsAnchor(rows, firstObservedFrom, publishedAt) {
+    const publishedMs=Date.parse(publishedAt), sec=Math.floor(publishedMs/1000);
+    if (!rows.length || !Number.isFinite(sec) || sec<firstObservedFrom || sec>rows.at(-1).time) return null;
+    // Anchor to an existing observation, never fabricate a price at event time.
+    const point=rows.filter(r=>r.time<=sec).at(-1)||rows[0];
+    return {time:point.time,publishedMs};
   }
   async function loadBars(symbol) {
     const have = BARS[symbol];
@@ -3342,7 +3377,7 @@
     updateChart();
   }
   function chartStamp(ms) {
-    return new Date(ms).toLocaleString("en-US",{year:"numeric",month:"short",day:"numeric",hour:"numeric",minute:"2-digit",timeZone:"America/New_York"}) + " ET";
+    return new Date(ms).toLocaleString("en-US",{year:"numeric",month:"short",day:"numeric",hour:"numeric",minute:"2-digit",second:"2-digit",timeZone:"America/New_York"}) + " ET";
   }
   // Accessible SVG fallback; no inline styles, no external library, honest scale and dates.
   function historySvg(rows) {
@@ -3368,13 +3403,8 @@
     const note=document.getElementById("term-chart-note"), empty=document.getElementById("term-chart-empty"), fallback=document.getElementById("term-chart-fallback");
     if(symbol) loadBars(symbol);
     const hist=symbol ? BARS[symbol] : null, bars=hist?.rows||[];
-    const lastBar=bars.at(-1)?.time||0;
     const closed=TICKS?.state!=="ok" || !t || t.stale;
-    const ticks=closed ? [] : (TERM_HIST[symbol]||[]).map(r=>({time:Math.floor(r.t/1000),value:r.p})).filter(r=>r.time>lastBar);
-    // Historical bars are the latest available day; don't visually connect a prior date to today's quotes.
-    const etDay=ms=>new Date(ms).toLocaleDateString("en-CA",{timeZone:"America/New_York"});
-    const sameDay=!bars.length||!ticks.length||etDay(lastBar*1000)===etDay(ticks.at(-1).time*1000);
-    const rows=(sameDay?bars:[]).concat(ticks).filter((r,i,a)=>i===0||r.time>a[i-1].time);
+    const {rows,hasBars,hasTicks,firstObservedFrom}=chartSeries(bars,closed?[]:(TERM_HIST[symbol]||[]));
     const latest=rows.at(-1);
     if(empty){empty.hidden=rows.length>0; empty.textContent=TICKS?.state==="no_key"?"Market data is not configured. No prices available.":!symbol?"No watched symbols available.":hist?.state==="loading"?"Loading IEX bar history…":hist?.state==="no_key"?"Historical data is not configured.":hist?.state==="unavailable"?"Historical data unavailable.": "No historical observations returned.";}
     if(SERIES) {
@@ -3385,10 +3415,9 @@
         const marks=TERM_EVENTS.filter(e=>e.kind==="cross"&&e.text.startsWith(`${symbol} `)).map(e=>({time:Math.floor(Date.parse(e.at)/1000),position:"aboveBar",color:"#f5c451",shape:"circle",text:"crossed"})).filter(m=>rows.some(r=>r.time===m.time));
         for (const item of S.news?.items||[]) {
           if (!(item.symbols||[]).includes(symbol)||!rows.length) continue;
-          const sec=Math.floor(Date.parse(item.published_at)/1000);
-          if (!Number.isFinite(sec)||sec<rows[0].time||sec>latest.time+300) continue;
-          const point=rows.filter(r=>r.time<=sec).at(-1);
-          if(point&&!marks.some(m=>m.time===point.time)) marks.push({time:point.time,position:"belowBar",color:"#8fd3ff",shape:"arrowUp",text:keywordHit(item.headline)?"news ★":"news"});
+          const mark=chartNewsAnchor(rows,firstObservedFrom,item.published_at);
+          // Label the genuine publication time, not the chart anchor.
+          if(mark&&!marks.some(m=>m.time===mark.time)) marks.push({time:mark.time,position:"belowBar",color:"#8fd3ff",shape:"arrowUp",text:(keywordHit(item.headline)?"news ★ ":"news ")+chartStamp(mark.publishedMs)});
         }
         SERIES.setMarkers(marks.sort((a,b)=>a.time-b.time));
         if(rows.length && (CHART_SYM!==symbol || chartFitCount<2)) { CHART.timeScale().fitContent(); CHART_SYM=symbol; }
@@ -3398,11 +3427,11 @@
     if(fallback){fallback.hidden=!!SERIES||!rows.length; fallback.innerHTML=!SERIES&&rows.length?historySvg(rows):"";}
     CHART_EL.hidden=!SERIES;
     if(note){
-      const source=bars.length && sameDay ? "Completed 5-minute IEX bars" + (ticks.length ? " + sampled IEX trades" : "") : ticks.length ? "Sampled IEX trades since this page opened" : "IEX history";
-      const stamp=latest ? chartStamp((bars.length && sameDay && !ticks.length && hist?.observed_at ? Date.parse(hist.observed_at)/1000 : latest.time)*1000) : null;
+      const source=hasBars ? "Completed 5-minute IEX bars (interval-end closes)" + (hasTicks ? " + sampled IEX trades" : "") : hasTicks ? "Sampled IEX trades since this page opened" : "IEX history";
+      const stamp=latest ? chartStamp(latest.time*1000) : null;
       const status=closed ? "Historical only; no fresh trade price." : "Watch only; IEX is one exchange.";
       const attempt=hist?.state==="unavailable" ? " History refresh failed." : hist?.state==="loading" ? " Loading history." : "";
-      note.textContent=`${source}${stamp? " · latest observation "+stamp:""} · ${status}${attempt} No trade recommendation.`;
+      note.textContent=`${source}${stamp? " · latest observation "+stamp:""} · ${status}${attempt} No trade recommendation. The Lab found this breakout setup lost money after costs.`;
     }
   }
 
