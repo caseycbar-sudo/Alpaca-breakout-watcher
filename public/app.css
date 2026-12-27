@@ -1476,3 +1476,9 @@ mark.kw { background: #f5c45133; color: #f5c451; border-radius: 4px; padding: 0 
   .app .tabs button { flex:1 1 auto; padding-left:8px; padding-right:8px; }
   .workspace-shortcuts { display:none; }
 }
+
+/* Real narrow handsets: long hashes in team updates and scanner labels must wrap
+   without pushing the entire page wider. Preserve each notebook status badge. */
+.terminal .talk li, .terminal .feed-label, .terminal .feed-time { overflow-wrap: anywhere; white-space: normal; }
+.terminal .exp-head h3 { min-width: 0; overflow-wrap: anywhere; }
+.terminal .exp-stage { flex-shrink: 0; }
