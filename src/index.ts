@@ -18,6 +18,7 @@ import * as db from "./db";
 import * as edgar from "./edgar";
 import * as disclosures from "./disclosures";
 import * as runner from "./runner";
+import * as health from "./health";
 import * as notebook from "./notebook";
 import * as scoreboard from "./scoreboard";
 import * as ticks from "./ticks";
@@ -353,6 +354,11 @@ async function apiRoute(request: Request, env: HubEnv, url: URL, ctx: ExecutionC
     return json(await ticks.forOwner(env, Date.now()));
   }
 
+  if (path === "/api/health" && method === "GET") {
+    const result = await health.check(env, Date.now());
+    return json({ ...result, server_time: Date.now() }); // so the page can age it by the hub's clock, not the phone's
+  }
+
   if (path === "/api/state" && method === "GET") {
     const [board, chat, gameChat, open, answered, plans, rules, links, seen, lab, scan, headlines, filings, macroCalendar, disclosed, team] = await Promise.all([
       db.buildBoard(env),
@@ -607,5 +613,6 @@ export default {
     ctx.waitUntil(edgar.poll(scoped, Date.now()).then(() => undefined, () => undefined));
     ctx.waitUntil(disclosures.poll(scoped, Date.now()).then(() => undefined, () => undefined));
     ctx.waitUntil(runner.maybeStartScan(scoped, Date.now()).then(() => undefined, () => undefined));
+    ctx.waitUntil(health.check(scoped, Date.now()).then(() => undefined, () => undefined));
   },
 } satisfies ExportedHandler<HubEnv>;

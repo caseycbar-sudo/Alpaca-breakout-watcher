@@ -15,6 +15,7 @@ import * as research from "./research";
 import * as tasks from "./tasks";
 import * as status from "./status";
 import * as github from "./github";
+import * as health from "./health";
 import * as market from "./market";
 import * as calendar from "./calendar";
 import * as notebook from "./notebook";
@@ -146,6 +147,8 @@ function createServer() {
           },
           risk_status: board.risk_status,
           board_flags: board.exceptions,
+          // What the hub last found out about its own scanner and price key. Null means never checked.
+          system_health: await health.stored(env),
           historical_notice_count: board.historical_notices.length,
           historical_detail_count: board.historical_details.length,
           historical_details_tool: "get_board returns historical_details and historical_notices with full source/date context.",
