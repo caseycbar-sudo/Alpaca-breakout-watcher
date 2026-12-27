@@ -17,9 +17,9 @@ export function render(overrides = {}) {
     research: null, ...overrides,
   };
   const need = overrides.need || { total: 0, questions: [], approvals: [] };
-  return new Function('S','needsYou','esc','count','money','ticker','coverageTag','slipFor','approvalSlip','sinceWords','driftline','zonedMs',
+  return new Function('S','needsYou','esc','count','money','ticker','coverageTag','slipFor','approvalSlip','sinceWords','driftline','zonedMs','homeOpen',
     `${functions}; return renderToday();`)(state, () => need, escape, (n,s,p) => `${n} ${n === 1 ? s : p}`, n => `$${n}`,
-    () => '', () => '', () => '<p>Pending question</p>', () => '<p>Pending approval</p>', n => `${n} seconds ago`, () => '', zoned);
+    () => '', () => '', () => '<p>Pending question</p>', () => '<p>Pending approval</p>', n => `${n} seconds ago`, () => '', zoned, new Set(overrides.openDetails || []));
 }
 
 // The swing lab moved to the Research tab, where research belongs, so these
@@ -658,4 +658,11 @@ test('a dated closed-session receipt stays closed until the reported next open',
   const next = '2026-12-28T14:30:00Z';
   assert.equal(scanClock(Date.parse('2026-12-25T16:30:00Z'), '2026-12-25T14:30:00Z', false, next).state, 'closed');
   assert.equal(scanClock(Date.parse('2026-12-28T14:45:00Z'), '2026-12-25T14:30:00Z', false, next).state, 'late');
+});
+
+
+test('expanded Home disclosures survive a re-render without losing the full risk notice', () => {
+  const html=render({openDetails:['home-risk-details','v2-flaglist'],board:board({risk_status:{state:'refresh_required',label:'Refresh required',detail:'Full dated account notice',emphasis:'quiet'},exceptions:[{level:'warn',text:'Check the stale report'}]})});
+  assert.match(html,/id="home-risk-details" open/); assert.match(html,/id="v2-flaglist" open/);
+  assert.match(html,/Full dated account notice/); assert.match(html,/Check the stale report/);
 });
