@@ -1,5 +1,5 @@
 import { env as rawEnv } from 'cloudflare:workers';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { accountRisk, reportedClosed, DECISION_FRESH_MINUTES, type RiskSnapshot } from '../src/account-risk';
 import * as db from '../src/db';
 import type { Actor, Env } from '../src/util';
@@ -69,6 +69,13 @@ describe('Job #40 decision-time account status', () => {
 });
 
 describe('canonical board risk status', () => {
+  // Migrations give each test file an isolated Workers database, not each
+  // individual test. Independent synthetic scenarios must not share a prior
+  // breach or a watcher clock (which would rightly keep the warning loud).
+  beforeEach(async () => {
+    await env.DB.prepare('DELETE FROM snapshots').run();
+    await env.DB.prepare("DELETE FROM settings WHERE key = 'radar_latest'").run();
+  });
   it('does not infer the unknown daily change from two snapshots, or collapse the 5-minute threshold into display age', async () => {
     // Use a relative time which postSnapshot accepts; decision as_of is injected.
     const seen = Date.now() - mins(8);
