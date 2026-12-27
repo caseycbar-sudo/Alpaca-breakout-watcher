@@ -483,7 +483,7 @@ export async function buildBoard(env: Env, at = now()) {
     if (triggerReached) {
       // A historical breach remains a stop warning, never a statement about today.
       const current = snap.observed_at <= at && at - snap.observed_at <= DECISION_FRESH_MINUTES * 60_000 && sameRiskDay(snap.observed_at, at);
-      exceptions.push({ level: "stop", text: `The account was down ${Math.abs(snap.day_change!).toFixed(2)} on the day at the last check, which reaches the ${rules.daily_trigger} daily stop. ${current ? "No new orders today." : "Historical report; refresh required to verify current risk."}` });
+      exceptions.push({ level: "stop", text: `The account was down $${Math.abs(snap.day_change!).toFixed(2)} on the day at the last check, which reaches the $${rules.daily_trigger} daily stop. ${current ? "No new orders today." : "Historical report; refresh required to verify current risk."}` });
     }
     const historicalSymbols = new Set<string>();
     if (positionsOut) {
@@ -621,19 +621,21 @@ export async function buildBoard(env: Env, at = now()) {
     }
   }
 
-  // A partial update or a different source cannot silently erase a previous
-  // same-market-date breach. It stays explicitly historical; account identity
-  // is not recorded, so never copy the value onto the current snapshot.
+  // A partial update, later recovery, or different source cannot silently
+  // erase a same-Eastern-date breach. It stays explicitly historical; account
+  // identity is not recorded, so never copy the value onto the current snapshot.
   let earlierBreach: EarlierBreach | null = null;
   if (snap && Number.isFinite(rules.daily_trigger) && rules.daily_trigger > 0) {
-    const known = await env.DB.prepare(`SELECT * FROM (
-      SELECT *, ROW_NUMBER() OVER (PARTITION BY author_id, source ORDER BY observed_at DESC, id DESC) AS risk_rank
-      FROM snapshots WHERE day_change IS NOT NULL AND observed_at <= ?1
-    ) WHERE risk_rank = 1 ORDER BY observed_at DESC, id DESC`).bind(at).all<SnapshotRow>();
+    // Select actual breaches, not merely the latest reported daily change:
+    // subsequent positive/zero reports do not undo the day's reported breach.
+    // Twenty-five hours covers even an Eastern DST fall-back day; exact date
+    // matching below prevents an earlier date from applying to this session.
+    const known = await env.DB.prepare(`SELECT * FROM snapshots
+      WHERE day_change <= ?2 AND observed_at <= ?1 AND observed_at >= ?3
+      ORDER BY observed_at DESC, id DESC`).bind(at, -rules.daily_trigger, at - 25 * 60 * 60_000).all<SnapshotRow>();
     for (const prior of known.results) {
       if (prior.id === snap.id || !sameRiskDay(prior.observed_at, at) || prior.day_change === null || prior.day_change > -rules.daily_trigger) continue;
       const same = prior.author_id === snap.author_id && prior.source === snap.source;
-      if (same && snap.day_change !== null) continue;
       earlierBreach = { observed_at: prior.observed_at, day_change: prior.day_change, source: prior.source, author_name: prior.author_name, same_connection: same };
       break;
     }

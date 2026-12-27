@@ -88,14 +88,23 @@ describe('canonical board risk status', () => {
     await report({ observed_at: seen, day_change: -25, cash:null, positions:null, open_orders:null });
     let board = await db.buildBoard(env, seen + 1);
     expect(board.risk_status).toMatchObject({ state:'daily_limit_reached', historical:false });
+    expect(board.exceptions.some(e => e.text.includes('$25.00') && e.text.includes('$20'))).toBe(true);
     await report({ observed_at: seen + 2, day_change:null });
     board = await db.buildBoard(env, seen + 3);
     expect(board.snapshot?.day_change).toBeNull();
     expect(board.risk_status).toMatchObject({ state:'daily_limit_reached', historical:true });
-    await report({ observed_at: seen + 4, day_change:0 }, other);
+    await report({ observed_at: seen + 4, day_change:5 });
     board = await db.buildBoard(env, seen + 5);
+    expect(board.snapshot?.day_change).toBe(5);
+    expect(board.risk_status).toMatchObject({ state:'daily_limit_reached', historical:true });
+    expect(board.risk_status.detail).toMatch(/latest report did not reach the limit/);
+    await report({ observed_at: seen + 6, day_change:0 }, other);
+    board = await db.buildBoard(env, seen + 7);
     expect(board.snapshot?.day_change).toBe(0);
     expect(board.risk_status.detail).toMatch(/account match is unverified/);
+    const nextDay = await db.buildBoard(env, seen + 26 * 60 * 60_000);
+    expect(nextDay.risk_status.state).toBe('refresh_required');
+    expect(nextDay.snapshot?.day_change).toBe(0);
   });
   it('uses the stored closure and pending recorded plans before quieting a stale flat snapshot', async () => {
     const seen = Date.now() - mins(8);

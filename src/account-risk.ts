@@ -67,7 +67,7 @@ export function accountRisk(snap: RiskSnapshot | null, at: number, dailyLimit: n
       : `Last reported breach: down $${Math.abs(snap.day_change).toFixed(2)} at ${format(observed)} against the $${dailyLimit} limit. Historical reading; refresh required to verify current risk. ${noPermission}`, 'attention', !fresh);
   }
   if (earlier) return result('daily_limit_reached', 'Daily limit reached',
-    `Earlier report from ${earlier.author_name} (${earlier.source}) was down $${Math.abs(earlier.day_change).toFixed(2)} at ${format(earlier.observed_at)} against the $${dailyLimit} limit. ${earlier.same_connection ? 'The latest report omitted daily change.' : 'The account match is unverified.'} Historical reading; refresh required to verify current risk. ${noPermission}`, 'attention', true, earlier.observed_at);
+    `Earlier report from ${earlier.author_name} (${earlier.source}) was down $${Math.abs(earlier.day_change).toFixed(2)} at ${format(earlier.observed_at)} against the $${dailyLimit} limit. ${earlier.same_connection ? (finite(snap?.day_change) ? 'The latest report did not reach the limit; it does not undo the earlier breach.' : 'The latest report omitted daily change.') : 'The account match is unverified.'} Historical reading; refresh required to verify current risk. ${noPermission}`, 'attention', true, earlier.observed_at);
   const stop = exceptions.find(e => e.level === 'stop');
   if (stop) return result('stop', 'Stop and look', `${stop.text} ${noPermission}`);
   if (!snap) return result('risk_unverified', 'Risk unverified', `No account snapshot has been reported. ${noPermission}`);
