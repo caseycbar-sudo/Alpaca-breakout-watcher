@@ -33,6 +33,7 @@ describe("before Casey has set the hub up", () => {
     expect(home.status).toBe(303);
     expect(home.headers.get("Location")).toBe("/setup");
     expect((await call("/api/state")).status).toBe(401);
+    expect((await call("/api/bars?symbol=SPY")).status).toBe(401);
     expect((await call("/api/context/policy")).status).toBe(401);
   });
 
@@ -70,6 +71,10 @@ describe("Casey's door", () => {
     expect(state.connector_address).toBe(`${BASE}/mcp`);
     expect(state.rules.current.max_per_trade).toBe(40);
     expect(state.connections).toEqual([]);
+    const chart = await call("/api/bars?symbol=SPY", {headers:asCasey()});
+    expect(chart.status).toBe(200);
+    expect((await chart.json() as any).state).toBe("no_key");
+    expect((await call("/api/bars?symbol=SPY%26foo", {headers:asCasey()})).status).toBe(400);
     expect((await call("/", { headers: { Cookie: "__Host-hub-session=" + "0".repeat(64) } })).status).toBe(303);
   });
 

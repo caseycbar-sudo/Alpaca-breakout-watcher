@@ -18,8 +18,8 @@ function harness(forms=[], saved=[]) {
   const document={activeElement:{tagName:'SELECT',value:'grok'},createElement:tag=>({tagName:tag,dataset:{}})};
   const storage=new Map(saved); const sessionStorage={getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)};
   const listeners={}; const window={addEventListener:(name,fn)=>listeners[name]=fn,innerHeight:800,scrollY:0,scrollTo:()=>{}};
-  const api=new Function('view','document','RENDER','badges','sliceKey','lastRendered','tab','measureChrome','S','sessionStorage','window',
-    `${functions}; return {rememberJobDrafts,restoreJobDrafts,render,jobDrafts,persistJobDrafts};`)(view,document,{jobs:()=>'<new DOM>'},()=>{},()=>Math.random(),{},'jobs',()=>{},{},sessionStorage,window);
+  const api=new Function('view','document','RENDER','badges','sliceKey','lastRendered','tab','measureChrome','S','sessionStorage','window','releaseChart',
+    `${functions}; return {rememberJobDrafts,restoreJobDrafts,render,jobDrafts,persistJobDrafts};`)(view,document,{jobs:()=>'<new DOM>'},()=>{},()=>Math.random(),{},'jobs',()=>{},{},sessionStorage,window,()=>{});
   return {...api,storage,listeners,show(forms){activeForms=forms;nextForms=forms;},rerender(forms){nextForms=forms;api.render(false);}};
 }
 test('automatic render preserves text, select choices and open disclosure with a select focused',()=>{

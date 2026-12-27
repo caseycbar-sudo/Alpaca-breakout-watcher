@@ -84,3 +84,43 @@ describe("caches end at the close", () => {
     expect(r.state).toBe("closed");
   });
 });
+
+describe("bounded owner-only chart history", () => {
+  it("filters malformed / unfinished bars and separates Eastern dates", async () => {
+    const { completedChartBars } = await import("../src/ticks");
+    const rows = completedChartBars([
+      {t:"2026-12-22T20:55:00Z",c:100},
+      {t:"2026-12-23T14:40:00Z",c:102},
+      {t:"2026-12-23T14:35:00Z",c:101},
+      {t:"2026-12-23T14:40:00Z",c:103},
+      {t:"2026-12-23T14:45:00Z",c:105},
+      {t:"2026-12-23T14:50:00Z",c:110},
+      {t:"2026-12-23T14:38:00Z",c:0},
+      {t:"not a date",c:10}
+    ],at("2026-12-22T00:00:00Z"),at("2026-12-23T14:50:00Z"));
+    expect(rows.map(r=>r.c)).toEqual([101,103,105]);
+  });
+  it("rejects invalid symbols and missing credentials without provider requests", async () => {
+    const {chartForOwner} = await import("../src/ticks");
+    const calls: string[]=[];
+    const f=async(u:any)=>{calls.push(String(u));return json({bars:{}})};
+    expect((await chartForOwner(keyed(),"SPY&symbols=QQQ",Date.now(),f as any)).state).toBe("invalid_symbol");
+    expect((await chartForOwner({...env,ALPACA_KEY_ID:undefined,ALPACA_SECRET_KEY:undefined} as any,"SPY",Date.now(),f as any)).state).toBe("no_key");
+    expect(calls).toEqual([]);
+  });
+  it("bounds the actual request, shares it, and reports real bar close timestamps", async () => {
+    const {chartForOwner} = await import("../src/ticks");
+    const calls:string[]=[];
+    const t=at("2026-12-27T17:00:00Z");
+    const f=async(u:any)=>{calls.push(String(u));return json({bars:{SPY:[{t:"2026-12-24T17:55:00Z",c:700}]}})};
+    const [first,second]=await Promise.all([chartForOwner(keyed(),"SPY",t,f as any),chartForOwner(keyed(),"SPY",t,f as any)]);
+    expect(first.state).toBe("ok");
+    expect(first.observed_at).toBe("2026-12-24T18:00:00.000Z");
+    expect(second.bars).toEqual(first.bars);
+    expect(calls).toHaveLength(1);
+    expect(new URL(calls[0]).searchParams.get("feed")).toBe("iex");
+    expect(new URL(calls[0]).searchParams.get("timeframe")).toBe("5Min");
+    expect((await chartForOwner(keyed(),"SPY",t+1000,f as any)).cached).toBe(true);
+    expect(calls).toHaveLength(1);
+  });
+});

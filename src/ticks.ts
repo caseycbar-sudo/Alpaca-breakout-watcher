@@ -159,7 +159,7 @@ async function fetchFresh(env: Env, nowMs: number, fetcher: typeof fetch): Promi
   }
   const clock = await marketOpen(env, nowMs, fetcher);
   if (clock.open !== true) {
-    return { ...base, state: "closed", tiles: [], next_open: clock.next_open,
+    return { ...base, state: "closed", tiles: [], chart_symbols: (await symbolsToWatch(env)).map(w => w.symbol), next_open: clock.next_open,
       message: clock.open === null
         ? "Could not confirm the market is open, so no prices are fetched."
         : "Market closed. Prices are fetched only while the market is open." };
@@ -195,4 +195,67 @@ async function fetchFresh(env: Env, nowMs: number, fetcher: typeof fetch): Promi
   } catch {
     return { ...base, state: "error", tiles: [], message: "Could not reach Alpaca. No prices are shown rather than old ones." };
   }
+}
+
+// Read-only chart history. This is separate from the closed-market tick gate,
+// never feeds the scanner or a decision, and uses only the existing free IEX key.
+export const CHART_TTL_MS = 5 * 60_000;
+const chartCache = new Map<string, { at: number; data: any }>();
+const chartPending = new Map<string, Promise<any>>();
+const chartDate = (ms: number) => new Intl.DateTimeFormat("en-CA", {
+  timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit"
+}).format(new Date(ms));
+
+export function completedChartBars(raw: unknown, start: number, end: number) {
+  const byTime = new Map<number, {t: string; c: number}>();
+  for (const b of (Array.isArray(raw) ? raw : []).slice(0, 2000)) {
+    const t = typeof b?.t === "string" ? Date.parse(b.t) : NaN;
+    if (!Number.isFinite(t) || t < start || t + CHART_TTL_MS > end ||
+        typeof b?.c !== "number" || !Number.isFinite(b.c) || b.c <= 0) continue;
+    byTime.set(t, {t: new Date(t).toISOString(), c: b.c});
+  }
+  const values = [...byTime.entries()].sort((a,b) => a[0]-b[0]);
+  const latest = values.at(-1);
+  if (!latest) return [];
+  const date = chartDate(latest[0]);
+  // Latest available Eastern date, including any available extended-hours bars.
+  return values.filter(([t]) => chartDate(t) === date).slice(-288).map(([,b]) => b);
+}
+
+export async function chartForOwner(env: Env, symbol: string, nowMs: number, fetcher: typeof fetch = fetch) {
+  const base = { symbol, feed: "iex", fetched_at: new Date(nowMs).toISOString(), timeframe: "5Min", bars: [] };
+  if (!/^[A-Z][A-Z0-9.]{0,9}$/.test(symbol)) return { ...base, state: "invalid_symbol" };
+  if (!env.ALPACA_KEY_ID || !env.ALPACA_SECRET_KEY) return { ...base, state: "no_key" };
+  const watched = await symbolsToWatch(env);
+  if (!watched.some(w => w.symbol === symbol)) return { ...base, state: "not_watched" };
+  const cached = chartCache.get(symbol);
+  if (cached && nowMs >= cached.at && nowMs - cached.at < CHART_TTL_MS) return { ...cached.data, cached: true };
+  const running = chartPending.get(symbol);
+  if (running) return running;
+  // Bound the chart lookback and response; no arbitrary client dates/feed.
+  const end = Math.floor(nowMs / CHART_TTL_MS) * CHART_TTL_MS;
+  const start = end - 7 * 86400000;
+  const q = new URLSearchParams({symbols: symbol, timeframe: "5Min", feed: "iex", start: new Date(start).toISOString(),
+    end: new Date(end).toISOString(), limit: "2000", sort: "desc", adjustment: "raw"});
+  const request = (async () => {
+    let data: any;
+    try {
+      const res = await fetcher(`${DATA}/v2/stocks/bars?${q}`, {headers: headers(env)});
+      if (!res.ok) throw new Error("Provider unavailable");
+      const body: any = await res.json();
+      if (!body || typeof body.bars !== "object" || !body.bars || Array.isArray(body.bars)) throw new Error("Malformed bars");
+      const bars = completedChartBars(body.bars[symbol], start, end);
+      data = {...base, bars, state: bars.length ? "ok" : "empty",
+        observed_at: bars.length ? new Date(Date.parse(bars[bars.length-1].t) + CHART_TTL_MS).toISOString() : null,
+        date_et: bars.length ? chartDate(Date.parse(bars[bars.length-1].t)) : null};
+    } catch {
+      data = {...base, state: "unavailable"};
+    }
+    chartCache.delete(symbol);
+    chartCache.set(symbol, {at: nowMs, data});
+    while (chartCache.size > MAX_SYMBOLS) chartCache.delete(chartCache.keys().next().value!);
+    return data;
+  })();
+  chartPending.set(symbol, request);
+  try { return await request; } finally { chartPending.delete(symbol); }
 }

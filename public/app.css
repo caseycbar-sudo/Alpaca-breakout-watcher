@@ -1417,3 +1417,62 @@ mark.kw { background: #f5c45133; color: #f5c451; border-radius: 4px; padding: 0 
 .video-list li[data-verdict="scam"] { border-color: #ff8f6b; }
 .video-list li[data-verdict="scam"] .v-tag { background: #a5442b; }
 @media (max-width: 760px) { .lab-page .pipe { grid-template-columns: repeat(5, 78vw); scroll-snap-type: x mandatory; } .pipe-col { scroll-snap-align: start; } }
+
+/* Workspace review: high contrast, fewer competing panels, chart before watchlist
+   on phones. Existing status colors and risk semantics remain unchanged. */
+#app { --t1:#f1f6fb; --t2:#b7cadb; --t3:#9db4c8; --line:#304860; --edge:#304860; --edge-2:#54738d; --paper:#122235; }
+.app .top { border-color:#304860; }
+.app .top-right { gap:8px; }
+.app .term-card,.app .v2-card { background:#14273d; border:1px solid #34506a; box-shadow:0 5px 14px #06101b55; border-radius:14px; }
+.app .v2-hero { background:linear-gradient(135deg,#1c3e57,#12283a); border-color:#456a80; box-shadow:none; }
+.app .v2-hero .amt { letter-spacing:-.04em; }
+.hub-section-heading { display:flex; align-items:center; justify-content:space-between; gap:10px; margin:20px 0 12px; color:#f1f6fb; font-weight:700; font-size:18px; }
+.hub-section-heading button { font:inherit; font-size:13px; padding:10px 0; color:#a6ddf5; background:none; border:0; text-align:right; }
+.terminal-kicker { color:#9db4c8; font-size:11px; font-weight:700; letter-spacing:.1em; margin:0 0 10px; }
+.chart-options { display:flex; gap:6px; flex-wrap:wrap; margin:12px 0; }
+.chart-options button { border:1px solid #36536c; color:#dbeaf5; background:#0d2133; border-radius:8px; font:inherit; font-weight:650; min-height:42px; min-width:50px; padding:8px 11px; }
+.chart-options button[aria-pressed="true"] { border-color:#8bd8ef; color:#eaf9ff; background:#21475a; }
+.chart-stage { background:#102235; border:1px solid #2e4960; border-radius:10px; overflow:hidden; position:relative; min-height:250px; }
+.chart-stage .term-chart { margin:0; width:100%; min-width:0; height:300px; }
+.chart-fallback { width:100%; min-width:0; }
+.chart-fallback svg { width:100%; height:auto; display:block; }
+.chart-empty { position:absolute; inset:0; display:grid; place-items:center; padding:24px; color:#bfd2e2; text-align:center; }
+.chart-empty[hidden],.chart-stage [hidden] { display:none!important; }
+.app .small-copy { line-height:1.5; overflow-wrap:anywhere; }
+.app .glance-tile { background:#14273d; border:1px solid #34506a; min-width:0; border-radius:12px; box-shadow:none; }
+.app .wl-row { background:#102235; border-color:#36536c; border-radius:10px; }
+.app .wl-row[aria-pressed="true"] { background:#21475a; border-color:#8bd8ef; }
+.app :focus-visible { outline:2px solid #9adcf4; outline-offset:3px; }
+.app .term-col { min-width:0; }
+@media(max-width:759px) {
+  .app { padding-left:12px; padding-right:12px; }
+  .app .top { margin-bottom:14px; padding:14px 0 12px; }
+  .app .term-card,.app .v2-card { padding:14px; }
+  .app .term-grid { gap:12px; }
+  .app .term-col { gap:12px; }
+  .app .chart-stage .term-chart { height:260px; }
+  .app .chart-options button { min-height:44px; }
+  .app .glance-tile { min-height:84px; padding:10px; }
+  .app .tabs button { min-height:50px; }
+  .app .v2-split { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:5px; }
+  .app .v2-split div { display:block; min-width:0; padding:8px 6px; }
+  .app .v2-split b { font-size:13px; white-space:normal; }
+  .app .term-chart { overflow:hidden; }
+}
+@media(min-width:760px) {
+  .app .term-grid { grid-template-columns:minmax(210px,260px) minmax(0,1fr); }
+}
+@media(min-width:1280px) {
+  .app .term-grid { grid-template-columns:minmax(220px,260px) minmax(0,1fr) minmax(250px,310px); }
+  .app .chart-stage .term-chart { height:350px; }
+}
+.workspace-shortcuts { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px; margin:10px 0 16px; }
+.workspace-shortcuts button { color:#e3f0fa; border:1px solid #34506a; border-radius:9px; background:#13283c; min-height:44px; font:inherit; font-size:13px; padding:5px; }
+.app .tabs .desktop-tab { display:none; }
+@media(min-width:1024px) {
+  .app .tabs .desktop-tab { display:flex; }
+  #app { grid-template-columns:minmax(0,1fr); grid-template-areas:"brand" "nav" "view"; row-gap:4px; }
+  .app .tabs { justify-self:stretch; justify-content:space-between; }
+  .app .tabs button { flex:1 1 auto; padding-left:8px; padding-right:8px; }
+  .workspace-shortcuts { display:none; }
+}

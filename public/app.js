@@ -898,6 +898,22 @@
     return d && d.state === "ok" ? d.tiles : [];
   }
 
+  function chartSymbols() {
+    const d = typeof TICKS !== "undefined" ? TICKS : null;
+    return [...new Set([...termTiles().map(t => t.symbol), ...(Array.isArray(d?.chart_symbols) ? d.chart_symbols : [])])].filter(s => /^[A-Z][A-Z0-9.]{0,9}$/.test(s));
+  }
+
+  function chartSymbol() {
+    const choices = chartSymbols();
+    return choices.includes(TERM_PICK) ? TERM_PICK : choices[0] || null;
+  }
+
+  function chartOptions() {
+    const selected = chartSymbol();
+    const symbols = chartSymbols();
+    return symbols.length ? `<div class="chart-options" role="group" aria-label="Select chart symbol">${symbols.map(symbol => `<button type="button" data-pick-symbol="${esc(symbol)}" aria-pressed="${symbol === selected}">${esc(symbol)}</button>`).join("")}</div>` : "";
+  }
+
   function watchList() {
     const d = typeof TICKS !== "undefined" ? TICKS : null;
     if (!d) return `<p class="quiet">Loading prices…</p>`;
@@ -921,7 +937,10 @@
   function chartHead() {
     const tiles = termTiles();
     const t = tiles.find((x) => x.symbol === TERM_PICK) || tiles[0];
-    if (!t) return `<h2 class="chart-sym">Chart</h2><p class="quiet">The chart fills in once prices are coming in.</p>`;
+    if (!t) {
+      const symbol = chartSymbol();
+      return `<h2 class="chart-sym">${esc(symbol || "Price chart")}</h2><p class="quiet">${symbol ? "Historical prices only; no current trade price." : "No watched symbols available yet."}</p>`;
+    }
     const side = t.breakout_level === null ? "Breakout level after 9:35 ET"
       : t.stale ? "Price not fresh" : `${t.side === "above" ? "Above" : "Below"} breakout level ${money(t.breakout_level)}`;
     return `<div class="chart-head">
@@ -934,9 +953,15 @@
 
   function chartCard() {
     return `<section class="term-card">
+      <div class="terminal-kicker">MARKET VIEW · READ ONLY</div>
       <div id="term-chart-head">${chartHead()}</div>
-      <div id="term-chart" class="term-chart" aria-label="Price chart for the selected symbol"></div>
-      <p class="quiet small-copy" id="term-chart-note">For watching only, not a signal to trade. The lab shows this breakout setup losing money.</p>
+      <div id="term-chart-options">${chartOptions()}</div>
+      <div class="chart-stage">
+        <div id="term-chart" class="term-chart" aria-label="Price chart for the selected symbol"></div>
+        <div id="term-chart-fallback" class="chart-fallback" hidden></div>
+        <div id="term-chart-empty" class="chart-empty">Waiting for historical data…</div>
+      </div>
+      <p class="quiet small-copy" id="term-chart-note" role="status">Watching only. No trade recommendation.</p>
     </section>`;
   }
 
@@ -1242,13 +1267,12 @@
       ${needed}
       ${flagList}
       ${marketStrip()}
-      ${glanceGrid()}
+      <div class="workspace-shortcuts" aria-label="Workspace shortcuts"><button type="button" data-tab-link="jobs">Jobs</button><button type="button" data-tab-link="research">Research</button><button type="button" data-tab-link="rules">Rules</button><button type="button" data-tab-link="ais">Team</button></div>
+      <div class="hub-section-heading"><span>Market overview</span><button type="button" class="linkish" data-tab-link="more">All sections →</button></div>
       <div class="term-grid">
-      <section class="term-col" aria-label="Watchlist">
+      <section class="term-col" aria-label="Account">
       ${hero}
       ${held}
-      <h2 class="term-h">Watchlist</h2>
-      <div id="term-watch">${watchList()}</div>
       </section>
       <section class="term-col" id="now" aria-label="Chart and scanner feed">
       ${chartCard()}
@@ -1260,10 +1284,14 @@
         <p class="sub">One example per page load while Home is open. Uses the first eligible scanner match, up to $40 at the ask. Exits at the observed bid on the scanner stop, a 5% gain or five minutes before close. Includes 1¢ per side plus the spread. Quotes are sampled and can miss moves. Reloading clears the example. No orders.</p>
       </section>
       </section>
-      <aside class="term-col" aria-label="Team room">
+      <aside class="term-col" aria-label="Watchlist and team room">
+      <h2 class="term-h">Watchlist</h2>
+      <div id="term-watch">${watchList()}</div>
       ${teamRoom()}
       </aside>
       </div>
+      <div class="hub-section-heading"><span>Workspace</span><button type="button" class="linkish" data-tab-link="more">Find every section →</button></div>
+      ${glanceGrid()}
       ${notebookPanel(false)}
       ${news}
       ${calendar}
@@ -2651,7 +2679,7 @@
     set("badge-lab", S ? ((S.jobs?.counts.blocked || 0) + (S.jobs?.counts.review || 0)) : 0);
     set("badge-chat", tab === "chat" ? 0 : S ? (S.unread || 0) + (S.game_unread || 0) : 0);
     set("badge-trades", S ? S.plans.filter((p) => p.review_state === "reviewed").length : 0);
-    document.querySelectorAll(".tabs button").forEach((b) => (b.dataset.tab === navTab(tab) ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
+    document.querySelectorAll(".tabs button").forEach((b) => (b.dataset.tab === (matchMedia("(min-width: 1024px)").matches ? tab : navTab(tab)) ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
     $("#top-note").textContent = S ? "Workspace synced · " + clock(S.server_time) : "Connecting…";
   }
 
@@ -2753,6 +2781,7 @@
     }
     lastRendered = { key, tab };
     if (tab === "today") mountChart();
+    else releaseChart();
     measureChrome();
     if (tab === "chat") {
       if (draft) $("#composer textarea").value = draft;
@@ -3180,7 +3209,7 @@
   window.addEventListener("resize", () => {
     measureChrome(); // the bar's height can change with the width, on every tab, not just today
     clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(() => { if (tab === "today" && !typing()) render(true); }, 200);
+    resizeTimer = setTimeout(() => { badges(); if (tab === "today" && !typing()) render(true); }, 200);
   });
 
   document.addEventListener("visibilitychange", () => {
@@ -3225,7 +3254,7 @@
         if (t.stale || t.price === null) continue;
         const rows = TERM_HIST[t.symbol] || (TERM_HIST[t.symbol] = []);
         const at = Date.parse(t.trade_at);
-        if (!rows.length || at > rows[rows.length - 1].t) rows.push({ t: at, p: t.price });
+        if (Number.isFinite(at) && Number.isFinite(t.price) && t.price > 0 && (!rows.length || at > rows[rows.length - 1].t)) rows.push({ t: at, p: t.price });
         if (rows.length > 400) rows.shift();
         if (t.crossed) TERM_EVENTS.unshift({ at: t.trade_at, kind: "cross", label: "Watch only",
           text: `${t.symbol} crossed ${t.crossed === "up" ? "above" : "below"} its breakout level ${money(t.breakout_level)}.` });
@@ -3236,6 +3265,12 @@
     if (wl) wl.innerHTML = watchList();
     const head = document.getElementById("term-chart-head");
     if (head) head.innerHTML = chartHead();
+    const opts = document.getElementById("term-chart-options");
+    if (opts) {
+      const focused = opts.contains(document.activeElement) ? document.activeElement?.dataset?.pickSymbol : null;
+      opts.innerHTML = chartOptions();
+      if (focused) [...opts.querySelectorAll("button")].find(b => b.dataset.pickSymbol === focused)?.focus({preventScroll:true});
+    }
     const box = document.getElementById("now-ticks");
     if (box) box.innerHTML = tickGrid();
     updateChart();
@@ -3254,84 +3289,121 @@
   // dropped, never drawn as zero (ChatGPT #959): Number(null) and Number("") are 0.
   function barPoints(bars) {
     const price = (v) => (typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN);
-    return (Array.isArray(bars) ? bars : [])
-      .map((b) => ({ time: Math.floor(Date.parse(b?.t) / 1000), value: price(b?.c) }))
-      .filter((r) => Number.isFinite(r.time) && Number.isFinite(r.value) && r.value > 0);
+    const byTime = new Map();
+    for (const b of Array.isArray(bars) ? bars : []) {
+      const time = Math.floor(Date.parse(b?.t) / 1000), value = price(b?.c);
+      if (Number.isFinite(time) && Number.isFinite(value) && value > 0) byTime.set(time,{time,value});
+    }
+    return [...byTime.values()].sort((a,b) => a.time-b.time);
   }
   async function loadBars(symbol) {
     const have = BARS[symbol];
-    if (have && Date.now() - have.at < 300000) return;
-    BARS[symbol] = { at: Date.now(), rows: have?.rows || [], state: have?.state || "loading" };
+    if (have?.pending || (have && Date.now() - have.at < 300000)) return;
+    BARS[symbol] = { at: Date.now(), rows: have?.rows || [], state: "loading", pending:true, feed:have?.feed, observed_at:have?.observed_at, fetched_at:have?.fetched_at };
     try {
       const d = await api(`/api/bars?symbol=${encodeURIComponent(symbol)}`);
       const rows = barPoints(d && d.state === "ok" ? d.bars : []);
-      BARS[symbol] = { at: Date.now(), rows, state: rows.length ? "ok" : (d?.state || "empty"), feed: d?.feed };
+      if (d?.state === "unavailable" && have?.rows?.length) { BARS[symbol] = { ...have, at:Date.now(), state:"unavailable", pending:false }; updateChart(); return; }
+      BARS[symbol] = { at: Date.now(), rows, state: rows.length ? "ok" : (d?.state === "ok" ? "empty" : d?.state || "empty"), feed:d?.feed, observed_at:d?.observed_at, fetched_at:d?.fetched_at };
     } catch {
-      BARS[symbol] = { at: Date.now(), rows: [], state: "unavailable" };
+      BARS[symbol] = { at: Date.now(), rows: have?.rows || [], state: "unavailable", feed:have?.feed, observed_at:have?.observed_at, fetched_at:have?.fetched_at };
     }
     updateChart();
   }
+  function releaseChart() {
+    if (CHART) { try { CHART.remove(); } catch {} }
+    CHART = SERIES = LEVEL = CHART_EL = CHART_SYM = null;
+  }
+  let chartFitCount = 0;
   function mountChart() {
     const el = document.getElementById("term-chart");
     if (!el) return;
-    if (!globalThis.LightweightCharts) { el.textContent = "The chart library did not load."; return; }
     if (CHART && CHART_EL === el) return updateChart();
-    if (CHART) { try { CHART.remove(); } catch {} }
+    releaseChart();
     CHART_EL = el;
-    CHART = globalThis.LightweightCharts.createChart(el, {
-      autoSize: true,
-      layout: { background: { color: "transparent" }, textColor: "#9cc3dd", fontFamily: "inherit" },
-      grid: { vertLines: { color: "rgba(60,120,170,.18)" }, horzLines: { color: "rgba(60,120,170,.18)" } },
-      rightPriceScale: { borderColor: "#23628f" },
-      // rightOffset leaves room after the newest point so a "crossed" label there is not cut off.
-      timeScale: { borderColor: "#23628f", timeVisible: true, secondsVisible: false, rightOffset: 8,
-        tickMarkFormatter: (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) },
-      localization: { timeFormatter: (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) },
-      crosshair: { mode: 0 },
-    });
-    SERIES = CHART.addAreaSeries({ lineColor: "#4fb6ff", topColor: "rgba(79,182,255,.35)", bottomColor: "rgba(79,182,255,0)", lineWidth: 2, priceLineVisible: false });
-    LEVEL = null; CHART_SYM = null;
+    chartFitCount = 0;
+    try {
+      if (globalThis.LightweightCharts) {
+        CHART = globalThis.LightweightCharts.createChart(el, {
+          autoSize:true,
+          layout: { background:{color:"#101d2a"}, textColor:"#b9cce0", fontFamily:"system-ui" },
+          grid:{vertLines:{color:"rgba(110,145,175,.14)"},horzLines:{color:"rgba(110,145,175,.14)"}},
+          rightPriceScale:{borderColor:"#32475a"},
+          timeScale:{borderColor:"#32475a",timeVisible:true,secondsVisible:false,rightOffset: 3,
+            tickMarkFormatter:(t)=>new Date(t*1000).toLocaleTimeString("en-US",{hour:"numeric",minute:"2-digit",timeZone:"America/New_York"})},
+          localization:{timeFormatter:(t)=>new Date(t*1000).toLocaleString("en-US",{month:"short",day:"numeric",hour:"numeric",minute:"2-digit",timeZone:"America/New_York"}) + " ET"},
+          crosshair:{mode:0}
+        });
+        SERIES=CHART.addAreaSeries({lineColor:"#62c5e7",topColor:"rgba(98,197,231,.27)",bottomColor:"rgba(98,197,231,0)",lineWidth:2,priceLineVisible:false});
+      }
+    } catch {
+      releaseChart(); CHART_EL=el;
+    }
     updateChart();
   }
-
+  function chartStamp(ms) {
+    return new Date(ms).toLocaleString("en-US",{year:"numeric",month:"short",day:"numeric",hour:"numeric",minute:"2-digit",timeZone:"America/New_York"}) + " ET";
+  }
+  // Accessible SVG fallback; no inline styles, no external library, honest scale and dates.
+  function historySvg(rows) {
+    if (!rows.length) return "";
+    const W=640,H=240,L=12,R=64,T=18,B=34;
+    const vals=rows.map(r=>r.value);
+    let lo=Math.min(...vals), hi=Math.max(...vals);
+    if(lo===hi){lo-=Math.max(.01,lo*.001);hi+=Math.max(.01,hi*.001);}
+    const x=r=>L+(r.time-rows[0].time)*(W-L-R)/Math.max(1,rows.at(-1).time-rows[0].time);
+    const y=r=>T+(hi-r.value)*(H-T-B)/(hi-lo);
+    const path=rows.map((r,i)=>`${i?"L":"M"}${x(r).toFixed(1)} ${y(r).toFixed(1)}`).join(" ");
+    const last=rows.at(-1);
+    return `<svg role="img" aria-label="Historical IEX observations, ${esc(chartStamp(last.time*1000))}. Latest ${esc(money(last.value))}" viewBox="0 0 ${W} ${H}">
+      <line x1="${L}" x2="${W-R}" y1="${T}" y2="${T}" stroke="#32475a"/><text x="${W-R+5}" y="${T+5}" fill="#c1d3e3" font-size="13">${esc(money(hi))}</text>
+      <line x1="${L}" x2="${W-R}" y1="${H-B}" y2="${H-B}" stroke="#32475a"/><text x="${W-R+5}" y="${H-B+5}" fill="#c1d3e3" font-size="13">${esc(money(lo))}</text>
+      <path d="${path}" stroke="#62c5e7" stroke-width="3" fill="none"/><circle cx="${x(last)}" cy="${y(last)}" r="4" fill="#62c5e7"/>
+    </svg>`;
+  }
   function updateChart() {
-    if (!CHART || !SERIES || !document.body.contains(CHART_EL)) return;
-    const tiles = termTiles();
-    const t = tiles.find((x) => x.symbol === TERM_PICK) || tiles[0];
-    const note = document.getElementById("term-chart-note");
-    if (!t) { SERIES.setData([]); return; }
-    if (!BARS[t.symbol]) loadBars(t.symbol);
-    const bars = BARS[t.symbol]?.rows || [];
-    const lastBar = bars.length ? bars[bars.length - 1].time : 0;
-    const ticks = (TERM_HIST[t.symbol] || []).map((r) => ({ time: Math.floor(r.t / 1000), value: r.p })).filter((r) => r.time > lastBar);
-    const rows = bars.concat(ticks);
-    const dedup = rows.filter((r, i) => i === 0 || r.time > rows[i - 1].time);
-    SERIES.setData(dedup);
-    if (LEVEL) { SERIES.removePriceLine(LEVEL); LEVEL = null; }
-    if (t.breakout_level !== null) LEVEL = SERIES.createPriceLine({ price: t.breakout_level, color: "#f5c451", lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: "breakout" });
-    const marks = TERM_EVENTS.filter((e) => e.kind === "cross" && e.text.startsWith(`${t.symbol} `))
-      .map((e) => ({ time: Math.floor(Date.parse(e.at) / 1000), position: "aboveBar", color: "#f5c451", shape: "circle", text: "crossed" }))
-      .filter((m) => dedup.some((r) => r.time === m.time));
-    // News on the chart (Trader Drysdale's "what happened in this candle"): each
-    // headline for this symbol sits on the last point at or before it was published.
-    for (const item of (S.news?.items || [])) {
-      if (!(item.symbols || []).includes(t.symbol)) continue;
-      const at = Date.parse(item.published_at);
-      if (!Number.isFinite(at) || !dedup.length) continue;
-      const sec = Math.floor(at / 1000);
-      if (sec < dedup[0].time || sec > dedup[dedup.length - 1].time + 300) continue;
-      let point = dedup[0];
-      for (const r of dedup) { if (r.time <= sec) point = r; else break; }
-      if (!marks.some((m) => m.time === point.time)) marks.push({ time: point.time, position: "belowBar", color: "#8fd3ff", shape: "arrowUp", text: keywordHit(item.headline) ? "news ★" : "news" });
+    if (!CHART_EL || !document.body.contains(CHART_EL)) return;
+    const symbol=chartSymbol();
+    const t=termTiles().find(x=>x.symbol===symbol);
+    const note=document.getElementById("term-chart-note"), empty=document.getElementById("term-chart-empty"), fallback=document.getElementById("term-chart-fallback");
+    if(symbol) loadBars(symbol);
+    const hist=symbol ? BARS[symbol] : null, bars=hist?.rows||[];
+    const lastBar=bars.at(-1)?.time||0;
+    const closed=TICKS?.state!=="ok" || !t || t.stale;
+    const ticks=closed ? [] : (TERM_HIST[symbol]||[]).map(r=>({time:Math.floor(r.t/1000),value:r.p})).filter(r=>r.time>lastBar);
+    // Historical bars are the latest available day; don't visually connect a prior date to today's quotes.
+    const etDay=ms=>new Date(ms).toLocaleDateString("en-CA",{timeZone:"America/New_York"});
+    const sameDay=!bars.length||!ticks.length||etDay(lastBar*1000)===etDay(ticks.at(-1).time*1000);
+    const rows=(sameDay?bars:[]).concat(ticks).filter((r,i,a)=>i===0||r.time>a[i-1].time);
+    const latest=rows.at(-1);
+    if(empty){empty.hidden=rows.length>0; empty.textContent=TICKS?.state==="no_key"?"Market data is not configured. No prices available.":!symbol?"No watched symbols available.":hist?.state==="loading"?"Loading IEX bar history…":hist?.state==="no_key"?"Historical data is not configured.":hist?.state==="unavailable"?"Historical data unavailable.": "No historical observations returned.";}
+    if(SERIES) {
+      try {
+        SERIES.setData(rows);
+        if(LEVEL){SERIES.removePriceLine(LEVEL);LEVEL=null;}
+        if(!closed && t?.breakout_level != null && Number.isFinite(t.breakout_level)) LEVEL=SERIES.createPriceLine({price:t.breakout_level,color:"#f5c451",lineWidth:1,lineStyle:2,axisLabelVisible:true,title:"breakout"});
+        const marks=TERM_EVENTS.filter(e=>e.kind==="cross"&&e.text.startsWith(`${symbol} `)).map(e=>({time:Math.floor(Date.parse(e.at)/1000),position:"aboveBar",color:"#f5c451",shape:"circle",text:"crossed"})).filter(m=>rows.some(r=>r.time===m.time));
+        for (const item of S.news?.items||[]) {
+          if (!(item.symbols||[]).includes(symbol)||!rows.length) continue;
+          const sec=Math.floor(Date.parse(item.published_at)/1000);
+          if (!Number.isFinite(sec)||sec<rows[0].time||sec>latest.time+300) continue;
+          const point=rows.filter(r=>r.time<=sec).at(-1);
+          if(point&&!marks.some(m=>m.time===point.time)) marks.push({time:point.time,position:"belowBar",color:"#8fd3ff",shape:"arrowUp",text:keywordHit(item.headline)?"news ★":"news"});
+        }
+        SERIES.setMarkers(marks.sort((a,b)=>a.time-b.time));
+        if(rows.length && (CHART_SYM!==symbol || chartFitCount<2)) { CHART.timeScale().fitContent(); CHART_SYM=symbol; }
+        chartFitCount=rows.length;
+      } catch { const el=CHART_EL; releaseChart(); CHART_EL=el; }
     }
-    marks.sort((a, b) => a.time - b.time);
-    SERIES.setMarkers(marks);
-    if (CHART_SYM !== t.symbol) { CHART.timeScale().fitContent(); CHART_SYM = t.symbol; }
-    if (note) note.textContent = bars.length
-      ? `Today's 5-minute bars from ${String(BARS[t.symbol].feed || "IEX").toUpperCase()}, then 15-second prices. For watching only: the lab shows this breakout setup losing money.`
-      : dedup.length < 2
-        ? "No bar history for today yet. The line builds up from prices seen since this page opened. For watching only."
-        : "No bar history for today yet; showing prices seen since this page opened. For watching only.";
+    if(fallback){fallback.hidden=!!SERIES||!rows.length; fallback.innerHTML=!SERIES&&rows.length?historySvg(rows):"";}
+    CHART_EL.hidden=!SERIES;
+    if(note){
+      const source=bars.length && sameDay ? "Completed 5-minute IEX bars" + (ticks.length ? " + sampled IEX trades" : "") : ticks.length ? "Sampled IEX trades since this page opened" : "IEX history";
+      const stamp=latest ? chartStamp((bars.length && sameDay && !ticks.length && hist?.observed_at ? Date.parse(hist.observed_at)/1000 : latest.time)*1000) : null;
+      const status=closed ? "Historical only; no fresh trade price." : "Watch only; IEX is one exchange.";
+      const attempt=hist?.state==="unavailable" ? " History refresh failed." : hist?.state==="loading" ? " Loading history." : "";
+      note.textContent=`${source}${stamp? " · latest observation "+stamp:""} · ${status}${attempt} No trade recommendation.`;
+    }
   }
 
   refresh(true).then(pollTicks);
