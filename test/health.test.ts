@@ -13,7 +13,8 @@ const good = [run(1, "success", "2026-12-28T13:55:00Z")];
 const REFUSED = "x\nrequests.exceptions.HTTPError: 401 Client Error: Unauthorized for url: https://paper-api.alpaca.markets/v2/clock\n";
 
 /** A pretend GitHub and Alpaca. Records every request so the tests can check where keys went. */
-function world(o: { runs?: any[] | number; log?: string | number; price?: Response | "down" } = {}) {
+const LOG = "https://productionresultssa5.blob.core.windows.net/log";
+function world(o: { runs?: any[] | number; log?: string | number | Response; price?: Response | "down"; hop?: Response } = {}) {
   const calls: { url: string; init: any }[] = [];
   const fetcher = (async (url: string, init: any = {}) => {
     calls.push({ url, init });
@@ -23,8 +24,8 @@ function world(o: { runs?: any[] | number; log?: string | number; price?: Respon
     }
     if (url.includes("/workflows/scan.yml/runs")) return typeof o.runs === "number" ? json({}, o.runs) : json({ workflow_runs: o.runs ?? good });
     if (url.endsWith("/jobs")) return json({ jobs: [{ id: 9, conclusion: "failure" }] });
-    if (url.endsWith("/logs")) return typeof o.log === "number" ? json({}, o.log) : new Response(null, { status: 302, headers: { location: "https://files.example/log" } });
-    if (url === "https://files.example/log") return new Response(String(o.log ?? "something else broke"));
+    if (url.endsWith("/logs")) return o.hop ?? (typeof o.log === "number" ? json({}, o.log) : new Response(null, { status: 302, headers: { location: LOG } }));
+    if (url === "https://productionresultssa5.blob.core.windows.net/log") return o.log instanceof Response ? o.log : new Response(String(o.log ?? "something else broke"));
     throw new Error(`unexpected ${url}`);
   }) as any;
   return { fetcher, calls };
@@ -54,21 +55,21 @@ describe("is everything working", () => {
     const runs = [run(5, "failure", "2026-12-28T13:50:00Z")];
     expect(by(await health.check(on, NOW, world({ runs }).fetcher), "scanner").code).toBe("failed");
     // Another site's 401 is not Alpaca refusing the key.
-    const other = await health.checkScanner(on, undefined, world({ runs, log: "401 Client Error: x for url: https://api.nasdaq.com/y" }).fetcher);
+    const other = await health.checkScanner(on, NOW, undefined, world({ runs, log: "401 Client Error: x for url: https://api.nasdaq.com/y" }).fetcher);
     expect(other.code).toBe("failed");
-    const unread = await health.checkScanner(on, undefined, world({ runs, log: 403 }).fetcher);
+    const unread = await health.checkScanner(on, NOW, undefined, world({ runs, log: 403 }).fetcher);
     expect(unread).toMatchObject({ state: "problem", code: "failed_unread" });
   });
 
   it("ignores pull request tests and canceled runs", async () => {
     const runs = [run(9, "failure", "2026-12-28T13:59:00Z", "pull_request"), run(8, "cancelled", "2026-12-28T13:58:00Z"), ...good];
-    expect((await health.checkScanner(on, undefined, world({ runs }).fetcher)).state).toBe("ok");
-    expect((await health.checkScanner(on, undefined, world({ runs: runs.slice(0, 2) }).fetcher)).state).toBe("unknown");
+    expect((await health.checkScanner(on, NOW, undefined, world({ runs }).fetcher)).state).toBe("ok");
+    expect((await health.checkScanner(on, NOW, undefined, world({ runs: runs.slice(0, 2) }).fetcher)).state).toBe("unknown");
   });
 
   it("notices when the hub itself could not start a scan", async () => {
     await setSetting(base, "scan_runner_last", JSON.stringify({ at: NOW, ok: false, status: 401 }));
-    expect(await health.checkScanner(on, undefined, world().fetcher)).toMatchObject({ state: "problem", code: "not_started" });
+    expect(await health.checkScanner(on, NOW, undefined, world().fetcher)).toMatchObject({ state: "problem", code: "not_started" });
   });
 
   it("never turns 'could not look' into ok or into a problem", async () => {
@@ -76,7 +77,7 @@ describe("is everything working", () => {
     expect(h.checks.map((c) => c.state)).toEqual(["unknown", "unknown"]);
     for (const price of [json({}, 500), json({ trades: {} }), json({ trades: { SPY: { p: 0 } } }), new Response("<html>")])
       expect((await health.checkChartKey(on, world({ price }).fetcher)).state).toBe("unknown");
-    expect((await health.checkScanner({ ...on, GITHUB_RUN_TOKEN: undefined }, undefined, world().fetcher)).state).toBe("unknown");
+    expect((await health.checkScanner({ ...on, GITHUB_RUN_TOKEN: undefined }, NOW, undefined, world().fetcher)).state).toBe("unknown");
     expect(await said()).toEqual([]);
   });
 
@@ -127,10 +128,79 @@ describe("is everything working", () => {
       expect(init.method ?? "GET").toBe("GET");
       if (sent.includes("gh-secret")) expect(url.startsWith("https://api.github.com/")).toBe(true);
       if (sent.includes("id-secret") || sent.includes("key-secret")) expect(url.startsWith("https://data.alpaca.markets/")).toBe(true);
-      if (url.includes("files.example")) expect(sent).toBe("{}");
+      if (url.includes("blob.core")) expect(sent).toBe("{}");
     }
     const row = await base.DB.prepare(`SELECT value FROM settings WHERE key = 'health_latest'`).first();
     expect((row as any).value).not.toMatch(/secret-looking|gh-secret|id-secret|key-secret/);
+  });
+
+  it("never lets a key follow a redirect", async () => {
+    const away = () => new Response(null, { status: 302, headers: { location: "https://evil.example/steal" } });
+    const failed = [run(5, "failure", "2026-12-28T13:50:00Z")];
+    // A server that answers every keyed request with a redirect somewhere else.
+    const seen: any[] = [];
+    const h = await health.check(on, NOW, (async (url: string, init: any) => { seen.push([url, init.redirect]); return away(); }) as any);
+    expect(h.checks.map((c) => c.state)).toEqual(["unknown", "unknown"]);
+    expect(seen).toHaveLength(2);
+    expect(seen.every(([, mode]) => mode === "manual")).toBe(true);
+    // The log address is followed only to GitHub's own storage, over https, and once.
+    for (const location of ["https://evil.example/log", "http://productionresultssa5.blob.core.windows.net/log", "https://productionresultssa5.blob.core.windows.net.evil.example/x",
+      "https://evil.blob.core.windows.net/x", "https://productionresultssa5.blob.core.windows.net:8443/x", "/relative", ""]) {
+      const w = world({ runs: failed, hop: new Response(null, { status: 302, headers: { location } }) });
+      expect((await health.checkScanner(on, NOW, undefined, w.fetcher)).code).toBe("failed_unread");
+      expect(w.calls.every((c) => c.url.startsWith("https://api.github.com/")), location).toBe(true);
+    }
+    const second = world({ runs: failed, log: away() });
+    expect((await health.checkScanner(on, NOW, undefined, second.fetcher)).code).toBe("failed_unread");
+    expect(second.calls.every((c) => c.init.redirect === "manual")).toBe(true);
+    expect(second.calls.some((c) => c.url.includes("evil"))).toBe(false);
+  });
+
+  it("stops reading a log that is too long, whatever its headers say", async () => {
+    let sent = 0;
+    const endless = new ReadableStream({ pull(c) { sent++; c.enqueue(new Uint8Array(500_000)); } });
+    const w = world({ runs: [run(5, "failure", "2026-12-28T13:50:00Z")], log: new Response(endless, { headers: { "content-length": "10" } }) });
+    expect((await health.checkScanner(on, NOW, undefined, w.fetcher)).code).toBe("failed_unread");
+    expect(sent).toBeLessThan(10);
+  });
+
+  it("does not count a run with a broken or future time", async () => {
+    const odd = [{ ...run(9, "success", "2026-12-28T13:59:00Z"), updated_at: "2026-12-28T15:00:00Z" }, { ...run(8, "success", "2026-12-28T13:58:00Z"), id: "8" },
+      { ...run(7, "success", "x") }, { ...run(6, "success", "2026-12-28T13:57:00Z"), updated_at: "2026-12-28T13:00:00Z" }];
+    expect((await health.checkScanner(on, NOW, undefined, world({ runs: odd }).fetcher)).state).toBe("unknown");
+    expect(await health.checkScanner(on, NOW, undefined, world().fetcher)).toMatchObject({ state: "ok", at: "2026-12-28T13:55:00Z" });
+  });
+
+  it("tries the message again if it could not be written", async () => {
+    await base.DB.prepare(`CREATE TRIGGER no_mail BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT, 'full'); END`).run();
+    const bad = () => world({ price: json({}, 401) }).fetcher;
+    try {
+      expect(by(await health.check(on, NOW, bad()), "chart_key").code).toBe("key_refused"); // the page still gets its answer
+    } finally { await base.DB.prepare(`DROP TRIGGER no_mail`).run(); }
+    expect(await said()).toEqual([]);
+    await health.check(on, NOW + 6 * 60_000, bad());
+    expect(await said()).toHaveLength(1);
+    await health.check(on, NOW + 12 * 60_000, bad());
+    expect(await said()).toHaveLength(1);
+  });
+
+  it("a slow older check never overwrites or speaks over a newer one", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((ok) => { release = ok; });
+    const broken = world({ price: json({}, 401) });
+    const slow = health.check(on, NOW, (async (u: string, i: any) => { await gate; return broken.fetcher(u, i); }) as any);
+    await health.check(on, NOW + 1000, world().fetcher);
+    release();
+    const late = await slow;
+    expect(late.checks.every((c) => c.state === "ok")).toBe(true); // it hands back the newer answer
+    expect((await health.stored(base))!.checked_at).toBe(new Date(NOW + 1000).toISOString());
+    expect(await said()).toEqual([]);
+  });
+
+  it("recovers from an unreadable saved result", async () => {
+    await setSetting(base, "health_latest", "{broken");
+    await health.check(on, NOW, world().fetcher);
+    expect((await health.stored(base))!.checks).toHaveLength(2);
   });
 
   it("does nothing live in a preview copy", async () => {

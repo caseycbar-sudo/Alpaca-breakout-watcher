@@ -1495,6 +1495,7 @@ mark.kw { background: #f5c45133; color: #f5c451; border-radius: 4px; padding: 0 
 .health-head small { display:block; margin-top:3px; font-size:13px; line-height:1.4; color:#b7cadb; overflow-wrap:anywhere; }
 .health[data-health="ok"] { border-color:#2fb38b80; } .health[data-health="ok"] .health-dot { background:#3ee6b0; }
 .health[data-health="unknown"] { border-color:#f5c45180; } .health[data-health="unknown"] .health-dot { background:#f5c451; }
+.health[data-health="old"] .health-dot { background:#8bb8e8; }
 .health[data-health="problem"] { border-color:#ff8f6b; } .health[data-health="problem"] .health-dot { background:#ff8f6b; }
 .health ul { list-style:none; margin:0; padding:0 14px 6px; }
 .health li { border-top:1px solid #2b445b; padding:11px 0; }

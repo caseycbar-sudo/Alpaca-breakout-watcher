@@ -643,53 +643,73 @@
     return `<svg class="heat-spark" viewBox="0 0 100 24" role="img" aria-label="Heat over the last ${pts.length} trading days"><polyline points="${line}"></polyline></svg>`;
   }
   // "Is everything working?" (Casey, Dec 26). Green only when every part gave a
-  // real answer. Something the hub could not check is "can't tell", never fine.
+  // real, current answer. "Can't tell", "Resting" and "Old" are never green.
   function healthChecks(health) {
     const now = S.server_time || Date.now(), out = [];
     const clock = scanClock(now, S.radar?.generated_at, S.radar?.market?.is_open, S.radar?.market?.next_open);
     const resting = clock.state === "closed" || clock.state === "idle";
-    const add = (name, state, text, extra = {}) => out.push({ name, state, text, ...extra });
+    const add = (name, state, text, extra = {}) => out.push({ ...extra, name, state, text });
     const old = !health || !Array.isArray(health.checks) || !(Math.abs(Date.now() - Date.parse(health.checked_at)) < 15 * 60000);
-    const remote = (id, name) => {
-      const c = old ? null : health.checks.find((x) => x.id === id);
-      if (!c) return add(name, "unknown", health?.failed ? "The hub could not check this just now." : health ? "The last check is too old to trust." : "Checking…");
-      add(name, ["ok", "problem"].includes(c.state) ? c.state : "unknown", c.text, { since: c.since, fix: c.fix, link: c.link });
-    };
-    remote("scanner", "Scanner runs");
+    const remote = (id) => old ? null : health.checks.find((x) => x.id === id);
+    const cannot = health?.failed ? "The hub could not check this just now." : health ? "The last check is too old to trust." : "Checking…";
+    const at = (iso) => new Date(iso).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
+
+    const scanner = remote("scanner"), ran = Date.parse(scanner?.at || "");
+    if (!scanner) add("Scanner runs", "unknown", cannot);
+    else if (scanner.state === "problem") add("Scanner runs", "problem", scanner.text, scanner);
+    else if (scanner.state !== "ok" || !Number.isFinite(ran)) add("Scanner runs", "unknown", scanner.text);
+    // A pass only proves the key worked then. On Dec 26 it died minutes after one.
+    else if (resting) add("Scanner runs", "rest", `Last run passed ${at(scanner.at)}. Nothing has tested it since.`);
+    else if (now - ran > 30 * 60000) add("Scanner runs", "unknown", `The last run that passed was ${at(scanner.at)}. That is too long ago to count.`);
+    else add("Scanner runs", "ok", `Last run passed ${at(scanner.at)}.`);
+
     if (!S.radar || clock.state === "unknown") add("Latest scan", "unknown", "No scan with a usable time has reached the hub.");
     else if (clock.state === "late") add("Latest scan", "problem", `The last one was ${longSince(clock.since)} ago.`, { fix: "Look at Scanner runs above. If that is fine, ask an AI to check." });
     else if (resting) add("Latest scan", "rest", "Market closed. Scans start again when it opens.");
     else if (/nightly/.test(String(S.radar.arrived_via || ""))) add("Latest scan", "unknown", "Only the nightly copy arrived, not a live scan.");
     else {
-      const cover = scanCoverageStatus(S.radar);
-      add("Latest scan", ["partial", "unknown", "no-evaluation"].includes(cover.state) ? "unknown" : "ok", `${cover.title}, ${longSince(clock.since)} ago.`);
+      const cover = scanCoverageStatus(S.radar), missed = (S.radar.coverage?.discovery_failures || []).filter(Boolean).length;
+      const whole = cover.checked > 0 && !missed && !["closed", "partial", "unknown", "no-evaluation"].includes(cover.state);
+      add("Latest scan", whole ? "ok" : "unknown", whole ? `${cover.title}, ${longSince(clock.since)} ago.`
+        : missed ? "It arrived, but some of its sources failed." : "It arrived, but didn't say how many stocks it checked.");
     }
-    remote("chart_key", "Chart prices");
-    const feed = S.news;
-    if (!feed) add("News", "unknown", "No news update has reached the hub.");
-    else if (!feed.stale) add("News", "ok", `Updated ${feed.age_minutes < 1 ? "under a minute" : count(feed.age_minutes, "minute", "minutes")} ago.`);
-    else if (resting) add("News", "rest", `Last updated ${longSince(feed.age_minutes * 60)} ago. It updates while the market is open.`);
-    else add("News", "problem", `No update for ${longSince(feed.age_minutes * 60)}.`, { fix: "News comes with each scan, so check the scanner first." });
-    const snap = S.board?.snapshot, ask = { ask: true };
-    if (!snap) add("Account numbers", "unknown", "None have been reported.", ask);
-    else if (!snap.stale) add("Account numbers", "ok", `${snap.age_words} old, from ${snap.reported_by}.`, ask);
-    else if (resting && S.board.risk_status?.emphasis === "quiet") add("Account numbers", "rest", `${snap.age_words} old, from ${snap.reported_by}. The market is closed and that report showed nothing open.`, ask);
-    else add("Account numbers", "problem", `${snap.age_words} old, from ${snap.reported_by}.`, { fix: "Ask for fresh numbers before any decision.", ...ask });
+
+    const key = remote("chart_key");
+    if (!key) add("Price key", "unknown", cannot);
+    else add("Price key", ["ok", "problem"].includes(key.state) ? key.state : "unknown", key.text, key);
+
+    const feed = S.news, age = feed?.age_minutes;
+    const got = Number.isFinite(age) && age >= 0 && Number.isFinite(feed.received_at) && feed.received_at <= now + 5 * 60000;
+    if (!feed || !got) add("News", "unknown", "No news update with a usable time has reached the hub.");
+    else if (feed.stale === false && age <= 15) add("News", "ok", `Updated ${age < 1 ? "under a minute" : count(age, "minute", "minutes")} ago.`);
+    else if (resting) add("News", "rest", `Last updated ${longSince(age * 60)} ago. It updates while the market is open.`);
+    else add("News", "problem", `No update for ${longSince(age * 60)}.`, { fix: "News comes with each scan, so check the scanner first." });
+
+    // The same five-minute rule the risk notice below uses, not a looser one.
+    const snap = S.board?.snapshot, risk = S.board?.risk_status, ask = { ask: true };
+    const seen = snap?.observed_at, limit = Number(risk?.decision_fresh_minutes);
+    if (!snap || !risk || !Number.isFinite(seen) || seen <= 0 || seen > now || !(limit > 0)) add("Account numbers", "unknown", "No account report with a usable time.", ask);
+    else {
+      const said = `${snap.age_words} old, from ${snap.reported_by}.`;
+      if (snap.completeness !== "complete") add("Account numbers", "unknown", `${said} The report was not complete.`, ask);
+      else if (now - seen <= limit * 60000 && !["refresh_required", "risk_unverified"].includes(risk.state)) add("Account numbers", "ok", said, ask);
+      else if (resting && risk.emphasis === "quiet") add("Account numbers", "rest", `${said} The market is closed and that report showed nothing open.`, ask);
+      else add("Account numbers", "old", `${said} Too old for a trade decision, so ask for fresh ones first.`, ask);
+    }
     return out;
   }
 
   function healthPanel() {
     const health = typeof HEALTH !== "undefined" ? HEALTH : null;
-    const rows = healthChecks(health);
-    const bad = rows.filter((r) => r.state === "problem"), unsure = rows.filter((r) => r.state === "unknown");
-    const state = bad.length ? "problem" : !health ? "checking" : unsure.length ? "unknown" : "ok";
-    const head = bad.length ? `${count(bad.length, "thing needs", "things need")} attention`
-      : state === "checking" ? "Checking that everything works…"
-      : unsure.length ? `Can't confirm ${unsure.length} of ${rows.length} parts`
-      : "Everything is working";
-    const first = bad[0] || (health ? unsure[0] : null);
-    const line = first ? `${first.name}: ${first.text}` : state === "ok" && rows.some((r) => r.state === "rest") ? "Market closed. Some parts are resting until it opens." : "";
-    const words = { ok: "Working", problem: "Needs attention", unknown: "Can't tell", rest: "Resting" };
+    const rows = healthChecks(health), of = (state) => rows.filter((r) => r.state === state);
+    const bad = of("problem"), unsure = of("unknown"), stale = of("old"), rest = of("rest");
+    const state = bad.length ? "problem" : !health ? "checking" : unsure.length ? "unknown" : stale.length ? "old" : rest.length ? "rest" : "ok";
+    const head = { problem: `${count(bad.length, "thing needs", "things need")} attention`, checking: "Checking that everything works…",
+      unknown: `Can't confirm ${unsure.length} of ${rows.length} parts`, old: "Nothing looks broken, but account numbers are old",
+      rest: "Resting until the market opens", ok: "Everything is working" }[state];
+    const first = state === "checking" ? null : bad[0] || unsure[0];
+    const line = first ? `${first.name}: ${first.text}` : state === "rest" ? "Nothing looks broken. The scanner gets tested again at the next scan." : state === "old" ? stale[0].text : "";
+    const words = { ok: "Working", problem: "Needs attention", unknown: "Can't tell", rest: "Resting", old: "Old" };
     const chosen = typeof HEALTH_OPEN !== "undefined" ? HEALTH_OPEN : null;
     const wake = S.helpers?.wake;
     const woken = wake?.enabled ? [["claude", "Claude"], ["grok", "Grok"]].filter(([w]) => wake[w]?.set_up && !wake[w].last_problem).map(([, n]) => n) : [];

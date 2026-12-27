@@ -290,7 +290,7 @@ export async function newRulesVersion(env: Env, actor: Actor, input: Record<stri
   return rules;
 }
 
-export async function systemMessage(env: Env, body: string): Promise<void> {
+async function systemMessage(env: Env, body: string): Promise<void> {
   await env.DB.prepare(
     `INSERT INTO messages (author_kind, author_id, author_name, body, created_at) VALUES ('system','hub','Hub',?1,?2)`,
   )
