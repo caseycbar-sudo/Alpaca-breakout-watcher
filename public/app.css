@@ -583,6 +583,11 @@ label { font-size:12px; color:#b0c4d5; }
 .v2-alert.calm { background:linear-gradient(150deg,#123b3a,#102b3b 70%); border-color:#3ee6b03d;  /* v3 */ background: linear-gradient(120deg, #0f5a4a, #11475f); border-color: #2fb38b80; }
 .v2-alert.calm .ic { background:linear-gradient(150deg,var(--g1),var(--g2)); color:#04231a; }
 .v2-alert.calm h3 { color:#c9f6e7; } .v2-alert.calm p { color:#9fd2c6; }
+/* Quiet is neutral, not the green all-clear: closed and last-reported flat still
+   needs a fresh reading before any trading decision. */
+.v2-alert.risk-quiet { background:#19364d; border-color:#63809970; }
+.v2-alert.risk-quiet .ic { background:#55718b; color:#f4f8fc; }
+.v2-alert.risk-quiet h3 { color:#e0eaf2; } .v2-alert.risk-quiet p { color:#c0d0dc; }
 .v2-more { display:inline-block; margin-top:9px; font-size:12.5px; font-weight:700; color:var(--cy);
   text-decoration:none; border:0; background:none; padding:0; cursor:pointer; }
 

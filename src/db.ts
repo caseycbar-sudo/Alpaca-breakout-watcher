@@ -19,6 +19,8 @@ import {
   textOrNull,
 } from "./util";
 
+import { accountRisk, reportedClosed, sameRiskDay, observedInRiskDay, formatRiskTime, type RiskSnapshot, type EarlierBreach } from "./account-risk";
+
 export const STALE_AFTER_MINUTES = 120;
 const MAX_MESSAGE = 8000;
 
@@ -435,6 +437,7 @@ export async function buildBoard(env: Env, at = now()) {
   const historicalNotices: Array<{ text: string }> = [];
   const historicalDetails: Array<{ text: string }> = [];
   let snapshot: Record<string, unknown> | null = null;
+  let riskFacts: RiskSnapshot | null = null;
   // Symbols the broker snapshot has already flagged as unprotected. An existing
   // holding would otherwise warn about the same missing stop a second time, and
   // the snapshot's version is the better evidence: it comes from the account.
@@ -447,6 +450,7 @@ export async function buildBoard(env: Env, at = now()) {
     const stale = ageMinutes > STALE_AFTER_MINUTES;
     const positions: PositionIn[] | null = snap.positions ? JSON.parse(snap.positions) : null;
     const orders: OrderIn[] | null = snap.open_orders ? JSON.parse(snap.open_orders) : null;
+    riskFacts = { ...snap, positions, open_orders: orders };
     const positionsOut = positions?.map((p) => ({ ...p, ...coverageFor(p, orders) })) ?? null;
     const openBuyExposure =
       orders === null
@@ -456,7 +460,7 @@ export async function buildBoard(env: Env, at = now()) {
             .reduce((sum, o) => sum + o.quantity * (o.limit_price ?? o.stop_price ?? 0), 0);
     const bpOverCash =
       snap.cash !== null && snap.buying_power !== null ? snap.buying_power > snap.cash + 0.005 : null;
-    const triggerReached = snap.day_change !== null ? snap.day_change <= -rules.daily_trigger : null;
+    const triggerReached = snap.day_change !== null && Number.isFinite(snap.day_change) && Number.isFinite(rules.daily_trigger) && rules.daily_trigger > 0 ? snap.day_change <= -rules.daily_trigger : null;
 
     if (stale) {
       exceptions.push({
@@ -477,7 +481,12 @@ export async function buildBoard(env: Env, at = now()) {
       exceptions.push({ level: "stop", text: "Buying power is higher than cash. That can mean borrowed money is available. Check the account before any new order." });
     }
     if (triggerReached) {
-      exceptions.push({ level: "stop", text: `The account was down $${Math.abs(snap.day_change!).toFixed(2)} on the day at the last check, which reaches the $${rules.daily_trigger} daily stop. No new orders today.` });
+      // Same Eastern date: the reported daily breach stays active even when
+      // stale. Prior-date and invalid/future observations remain visible as
+      // warnings, never as a current-day stop. Other stop flags are unchanged.
+      const current = observedInRiskDay(snap.observed_at, at);
+      const past = Number.isFinite(snap.observed_at) && snap.observed_at <= at && snap.observed_at > 0;
+      exceptions.push({ level: current ? "stop" : "warn", text: `The account was reported down $${Math.abs(snap.day_change!).toFixed(2)} at ${formatRiskTime(snap.observed_at)} against the $${rules.daily_trigger} daily stop. ${current ? "No new orders today." : past ? "Previous-date breach; not today's daily limit. Refresh required." : "Observation time unknown or in the future; refresh required."}` });
     }
     const historicalSymbols = new Set<string>();
     if (positionsOut) {
@@ -615,8 +624,34 @@ export async function buildBoard(env: Env, at = now()) {
     }
   }
 
+  // A partial update, later recovery, or different source cannot silently
+  // erase a same-Eastern-date breach. It stays explicitly historical; account
+  // identity is not recorded, so never copy the value onto the current snapshot.
+  let earlierBreach: EarlierBreach | null = null;
+  if (snap && Number.isFinite(rules.daily_trigger) && rules.daily_trigger > 0) {
+    // Select actual breaches, not merely the latest reported daily change:
+    // subsequent positive/zero reports do not undo the day's reported breach.
+    // Twenty-five hours covers even an Eastern DST fall-back day; exact date
+    // matching below prevents an earlier date from applying to this session.
+    const known = await env.DB.prepare(`SELECT * FROM snapshots
+      WHERE day_change <= ?2 AND observed_at <= ?1 AND observed_at >= ?3
+      ORDER BY observed_at DESC, id DESC`).bind(at, -rules.daily_trigger, at - 25 * 60 * 60_000).all<SnapshotRow>();
+    for (const prior of known.results) {
+      if (prior.id === snap.id || !sameRiskDay(prior.observed_at, at) || prior.day_change === null || prior.day_change > -rules.daily_trigger) continue;
+      const same = prior.author_id === snap.author_id && prior.source === snap.source;
+      earlierBreach = { observed_at: prior.observed_at, day_change: prior.day_change, source: prior.source, author_name: prior.author_name, same_connection: same };
+      break;
+    }
+  }
+  const pending = await env.DB.prepare(`SELECT EXISTS(SELECT 1 FROM plans
+    WHERE order_state NOT IN ('closed','rejected','expired','canceled')
+    AND (order_state != 'none' OR (record_kind = 'trade_plan' AND review_state != 'declined'))) AS pending`).first<{ pending: number }>();
+  const closed = env.HUB_ENV !== "preview" && reportedClosed(await getSetting(env, "radar_latest"), at);
+  const risk_status = accountRisk(riskFacts, at, rules.daily_trigger, exceptions, closed, !!pending?.pending, earlierBreach);
+
   return {
     as_of: at,
+    risk_status,
     connections: {
       broker: "none",
       broker_words: "The hub has no live connection to Robinhood. Account numbers are reported by an AI and can be out of date.",

@@ -240,6 +240,10 @@ describe("the AI door", () => {
     expect(state.connections.map((c: any) => c.agent_name)).toEqual(["Grok"]);
     expect(state.connections[0].last_seen).toBeGreaterThan(0);
     expect(state.unread).toBeGreaterThan(0);
+    const riskBoard = await tool(grok, "get_board");
+    expect(riskBoard.data.risk_status).toEqual(state.board.risk_status);
+    expect(state.board.risk_status.state).toBe("risk_unverified");
+    expect((await tool(grok, "start_here")).data.risk_status).toEqual(state.board.risk_status);
   });
 
   it("holds a read-only AI to reading", async () => {
