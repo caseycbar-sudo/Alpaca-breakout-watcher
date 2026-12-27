@@ -52,6 +52,26 @@ test('pending questions and approvals never receive the all-clear headline', () 
     const html = render({need}); assert.match(html, /waiting on you/); assert.doesNotMatch(html, /Nothing needs you/);
   }
 });
+test('canonical account risk remains visible alongside a decision card and zero warnings', () => {
+  const risk_status = {state:'risk_unverified', label:'Risk unverified', detail:'Daily change was not reported <source>.', emphasis:'attention'};
+  const html = render({board:board({risk_status}), need:{total:1,questions:[],approvals:[{}]}});
+  assert.match(html, /data-risk-status="risk_unverified"/);
+  assert.match(html, /Risk unverified/); assert.match(html, /Daily change was not reported &#60;source&#62;/);
+  assert.match(html, /waiting on you/); assert.match(html, /Pending approval/);
+  assert.doesNotMatch(html, /v2-alert calm|Nothing needs you/);
+});
+test('quiet closed-flat refresh and historical breach are never green all-clear', () => {
+  const quiet = render({board:board({risk_status:{state:'refresh_required',label:'Refresh required',detail:'Market reported closed.',emphasis:'quiet'}})});
+  assert.match(quiet, /risk-quiet/); assert.match(quiet, /Refresh required/); assert.doesNotMatch(quiet, /v2-alert calm|Nothing needs you/);
+  const breach = render({board:board({risk_status:{state:'daily_limit_reached',label:'Daily limit reached',detail:'Historical reading; refresh required.',emphasis:'attention'}})});
+  assert.match(breach, /Daily limit reached/); assert.match(breach, /Historical reading; refresh required/); assert.doesNotMatch(breach, /risk-quiet|v2-alert calm/);
+});
+test('fully reported evidence and missing risk contract both fail closed when no flags exist', () => {
+  const verified = render({board:board({risk_status:{state:'no_exception_reported',label:'No risk exception reported',detail:'At 2026-12-28T15:00:00Z. Not permission to trade.',emphasis:'quiet'}})});
+  assert.match(verified, /No risk exception reported/); assert.match(verified, /Not permission to trade/);
+  assert.doesNotMatch(verified, /v2-alert calm|Nothing needs you/);
+  assert.match(render({board:board()}), /Risk unverified/);
+});
 test('partial lab failures remain visible alongside results', () => {
   assert.match(renderLab({research:research({problem:'Signal fetch failed'})}), /Signal fetch failed/);
 });
@@ -401,10 +421,11 @@ test('a stopped scanner takes away the all-clear', () => {
   assert.doesNotMatch(dead, /Nothing needs you/);
   assert.match(dead, /No recent scan received/);
 
-  // A healthy scan still gets the all-clear, so this cannot quietly suppress it.
+  // A healthy scan does not raise a scanner outage, but cannot verify account risk.
   const live = render({ server_time: now, radar: {
     generated_at: '2026-11-23T17:58:00Z', candidate_count: 0, market: { is_open: true } } });
-  assert.match(live, /Nothing needs you/);
+  assert.doesNotMatch(live, /No recent scan received|Nothing needs you/);
+  assert.match(live, /Risk unverified/);
 });
 
 test('a real thing waiting on Casey still outranks the stopped scanner', () => {
@@ -425,7 +446,8 @@ test('a quiet scanner outside its own hours is not called stopped', () => {
   const weekend = render({ server_time: saturday, radar: {
     generated_at: '2026-11-20T22:55:00Z', candidate_count: 0, market: { is_open: false } } });
   assert.doesNotMatch(weekend, /No recent scan received/);
-  assert.match(weekend, /Nothing needs you/);
+  assert.match(weekend, /Risk unverified/);
+  assert.doesNotMatch(weekend, /Nothing needs you/);
 
   const overnight = Date.parse('2026-11-24T04:00:00Z');     // Tuesday, pre-window
   const night = render({ server_time: overnight, radar: {

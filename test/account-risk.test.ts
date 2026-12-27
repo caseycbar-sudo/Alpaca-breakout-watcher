@@ -1,0 +1,108 @@
+import { env as rawEnv } from 'cloudflare:workers';
+import { describe, expect, it } from 'vitest';
+import { accountRisk, reportedClosed, DECISION_FRESH_MINUTES, type RiskSnapshot } from '../src/account-risk';
+import * as db from '../src/db';
+import type { Actor, Env } from '../src/util';
+
+const env = rawEnv as unknown as Env;
+const at = Date.parse('2026-12-28T15:00:00Z');
+const mins = (n: number) => n * 60_000;
+const flat = { observed_at: at, completeness: 'complete', cash: 0, buying_power: 0, day_change: 0, positions: [], open_orders: [] } satisfies RiskSnapshot;
+const risk = (s: RiskSnapshot | null, closed = false, pending = false, warnings: { level: 'stop' | 'warn'; text: string }[] = [], limit = 20) => accountRisk(s, at, limit, warnings, closed, pending);
+const actor: Actor = { kind: 'agent', id: 'grok', name: 'Grok', scopes: ['hub:read', 'hub:log', 'hub:snapshot'] };
+const other: Actor = { ...actor, id: 'claude', name: 'Claude' };
+const report = (fields = {}, who = actor) => db.postSnapshot(env, who, { source:'SYNTHETIC', ...flat, observed_at: at, ...fields });
+
+describe('Job #40 decision-time account status', () => {
+  it('requires all facts, even when a reporter marks the snapshot complete or warnings are empty', () => {
+    for (const partial of [{ day_change: null }, { cash: null }, { buying_power: null }, { positions: null }, { open_orders: null }, { completeness: 'partial' }]) {
+      expect(risk({ ...flat, ...partial }).state).toBe('risk_unverified');
+    }
+    expect(risk(flat, false, false, [], NaN).state).toBe('risk_unverified');
+    expect(risk(null).state).toBe('risk_unverified');
+    expect(risk(flat).label).toBe('No risk exception reported'); // zero is evidence, not missing
+    expect(risk(flat).detail).toContain('Not a live account check or permission to trade');
+  });
+  it('uses original observation, the exact unrounded 5-minute threshold, and ET calendar date', () => {
+    expect(DECISION_FRESH_MINUTES).toBe(5);
+    expect(risk({ ...flat, observed_at: at - mins(5) }).state).toBe('no_exception_reported');
+    expect(risk({ ...flat, observed_at: at - mins(5) - 1 }).state).toBe('refresh_required');
+    for (const observed_at of [at + 1, NaN, Infinity, 0, at - mins(60)]) {
+      expect(risk({ ...flat, observed_at }).state).toBe('refresh_required');
+    }
+    const midnight = Date.parse('2026-12-28T05:00:00Z');
+    expect(accountRisk({ ...flat, observed_at: midnight - 1 }, midnight, 20, [], false, false).state).toBe('refresh_required');
+  });
+  it('gives a known daily breach priority over omitted data, stale dates and other stop flags', () => {
+    const breached = { ...flat, day_change: -20, completeness: 'partial', cash:null, open_orders:null };
+    expect(risk(breached, true, false, [{ level:'stop',text:'Other stop' }])).toMatchObject({ label:'Daily limit reached', historical:false, emphasis:'attention' });
+    expect(risk({ ...breached, observed_at: at - mins(60) })).toMatchObject({ label:'Daily limit reached', historical:true, emphasis:'attention' });
+    expect(risk({ ...breached, observed_at: at - mins(60) }).detail).toMatch(/Historical reading; refresh required/);
+    expect(risk({ ...breached, observed_at: at + 1 }).historical).toBe(true);
+  });
+  it('retains stop and warn state without replacing unverified risk with a count', () => {
+    expect(risk({ ...flat, day_change:null }, false, false, [{level:'stop',text:'Borrowed power'}]).state).toBe('stop');
+    expect(risk({ ...flat, day_change:null }, false, false, [{level:'warn',text:'Missing stop'}]).state).toBe('risk_unverified');
+    expect(risk(flat, false, false, [{level:'warn',text:'Missing stop'}]).state).toBe('warnings_reported');
+  });
+  it('quiets stale or unknown daily status only when explicitly closed, flat and no plan pending', () => {
+    const old = { ...flat, observed_at: at - mins(10) };
+    expect(risk(old, true, false).emphasis).toBe('quiet');
+    expect(risk({ ...flat, day_change:null }, true, false).emphasis).toBe('quiet');
+    expect(risk(old, false, false).emphasis).toBe('attention');
+    expect(risk(old, true, true).emphasis).toBe('attention');
+    expect(risk({ ...old, positions:[{ symbol:'TST' }] }, true, false).emphasis).toBe('attention');
+    expect(risk({ ...old, open_orders:[{ symbol:'TST' }] }, true, false).emphasis).toBe('attention');
+    expect(risk({ ...old, positions:null }, true, false).emphasis).toBe('attention');
+  });
+  it('requires explicit unexpired watcher market-closed evidence, never an assumed weekend', () => {
+    const clock = (seen:number, is_open:unknown, next_open?:string) => JSON.stringify({ radar:{ generated_at:new Date(seen).toISOString(), market:{ is_open, next_open } } });
+    expect(reportedClosed(null, at)).toBe(false);
+    expect(reportedClosed(clock(at, false), at)).toBe(true);
+    expect(reportedClosed(clock(at - mins(6), false), at)).toBe(false);
+    expect(reportedClosed(clock(at - mins(60), false, new Date(at + mins(5)).toISOString()), at)).toBe(true);
+    expect(reportedClosed(clock(at - mins(1), false, new Date(at - 1).toISOString()), at)).toBe(false);
+    expect(reportedClosed(clock(at + 1, false), at)).toBe(false);
+    expect(reportedClosed(clock(at, null), at)).toBe(false);
+    expect(reportedClosed(clock(at, true), at)).toBe(false);
+  });
+});
+
+describe('canonical board risk status', () => {
+  it('does not infer the unknown daily change from two snapshots, or collapse the 5-minute threshold into display age', async () => {
+    // Use a relative time which postSnapshot accepts; decision as_of is injected.
+    const seen = Date.now() - mins(8);
+    await report({ observed_at: seen - 2, total_value: 100, day_change: 0 });
+    await report({ observed_at: seen, total_value: 120, day_change: null });
+    const latest = await db.buildBoard(env, seen + 1);
+    expect(latest.snapshot?.day_change).toBeNull();
+    expect(latest.snapshot?.daily_trigger_reached).toBeNull();
+    expect(latest.exceptions).toEqual([]);
+    expect(latest.risk_status.state).toBe('risk_unverified');
+    const old = await db.buildBoard(env, seen + mins(6));
+    expect(old.snapshot?.stale).toBe(false);
+    expect(old.risk_status.state).toBe('refresh_required');
+  });
+  it('keeps earlier same-day reported breach historical across partial and different-source reports', async () => {
+    const seen = Date.now() - mins(2);
+    await report({ observed_at: seen, day_change: -25, cash:null, positions:null, open_orders:null });
+    let board = await db.buildBoard(env, seen + 1);
+    expect(board.risk_status).toMatchObject({ state:'daily_limit_reached', historical:false });
+    await report({ observed_at: seen + 2, day_change:null });
+    board = await db.buildBoard(env, seen + 3);
+    expect(board.snapshot?.day_change).toBeNull();
+    expect(board.risk_status).toMatchObject({ state:'daily_limit_reached', historical:true });
+    await report({ observed_at: seen + 4, day_change:0 }, other);
+    board = await db.buildBoard(env, seen + 5);
+    expect(board.snapshot?.day_change).toBe(0);
+    expect(board.risk_status.detail).toMatch(/account match is unverified/);
+  });
+  it('uses the stored closure and pending recorded plans before quieting a stale flat snapshot', async () => {
+    const seen = Date.now() - mins(8);
+    await report({ observed_at: seen });
+    await db.setSetting(env, 'radar_latest', JSON.stringify({ radar:{ generated_at:new Date(seen).toISOString(), market:{ is_open:false, next_open:new Date(seen + mins(60)).toISOString() } } }));
+    expect((await db.buildBoard(env, seen + mins(6))).risk_status.emphasis).toBe('quiet');
+    await db.savePlan(env, actor, { symbol:'TST', what_we_see:'SYNTHETIC', entry_price:10, stop_price:9, target_price:12, size_dollars:20 });
+    expect((await db.buildBoard(env, seen + mins(6))).risk_status.emphasis).toBe('attention');
+  });
+});

@@ -1137,6 +1137,12 @@
     const stopClock = scanClock(S.server_time || Date.now(), S.radar?.generated_at, S.radar?.market?.is_open, S.radar?.market?.next_open);
     const scanStopped = stopClock.state === "late" ? stopClock.since : null;
 
+    // Render the board's single risk status, not a conclusion from warning count.
+    // A stale cached frontend/backend pair also fails closed. A pending decision
+    // and the account status are both visible, even if there are zero flags.
+    const risk = S.board.risk_status || { state: "risk_unverified", label: "Risk unverified", detail: "Account risk status is unavailable. Not permission to trade.", emphasis: "attention" };
+    const riskPanel = `<section class="v2-alert${risk.emphasis === "quiet" ? " risk-quiet" : ""}" data-risk-status="${esc(risk.state)}"><div class="ic" aria-hidden="true">${risk.emphasis === "quiet" ? "i" : "!"}</div><div><h3>${esc(risk.label)}</h3><p>${esc(risk.detail)}</p></div></section>`;
+
     const alert = stops.length
       ? `<section class="v2-alert"><div class="ic">!</div><div>
            <h3>Stop and look</h3><p>${esc(stops[0].text)}</p>
@@ -1161,9 +1167,7 @@
             ? `<section class="v2-alert"><div class="ic">!</div><div>
                  <h3>No recent scan received</h3>
                  <p>No fresh scan has reached the hub for ${esc(longSince(scanStopped))}. The cause is not confirmed; the market numbers below are historical.</p></div></section>`
-            : `<section class="v2-alert calm"><div class="ic">✓</div><div>
-               <h3>Nothing needs you</h3>
-               <p>No order can be placed from this hub, and no trading engine is running.</p></div></section>`;
+            : "";
 
     const held = s && s.positions && s.positions.length
       ? `<section class="v2-card"><h2>What you hold</h2>
@@ -1233,6 +1237,7 @@
     const disclosed = fold("home-disclosures", "Disclosed trades", disclosedNote, disclosedHtml);
     const limits = fold("home-limits", "Your limits", `${r.slots_left} of ${r.max_positions} slots free`, rules);
     return `<div class="v2 command-view terminal">
+      ${riskPanel}
       ${alert}
       ${needed}
       ${flagList}
