@@ -1482,3 +1482,46 @@ mark.kw { background: #f5c45133; color: #f5c451; border-radius: 4px; padding: 0 
 .terminal .talk li, .terminal .feed-label, .terminal .feed-time { overflow-wrap: anywhere; white-space: normal; }
 .terminal .exp-head h3 { min-width: 0; overflow-wrap: anywhere; }
 .terminal .exp-stage { flex-shrink: 0; }
+
+/* Mobile overview, December 26: same pages, clearer hierarchy. */
+.mobile-overview-nav,.risk-mobile-brief,.risk-mobile-details,.mobile-home-links { display:none; }
+@media (max-width:1023px) {
+  .app .mobile-overview-nav { display:block; margin:14px 0; min-width:0; }
+  .mobile-overview-title { display:grid; gap:3px; margin:0 0 10px; }
+  .mobile-overview-title h1 { color:#f1f6fb; font:inherit; font-weight:700; font-size:22px; line-height:1.2; margin:0; }
+  .mobile-overview-title p { color:#b7cadb; font-size:13px; margin:0; }
+  .mobile-overview-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:7px; }
+  .mobile-overview-grid button { min-height:64px; min-width:0; display:flex; flex-direction:column; justify-content:center; align-items:flex-start; gap:4px; text-align:left; padding:9px 8px; color:#f1f6fb; background:#14273d; border:1px solid #456a80; border-radius:12px; cursor:pointer; overflow-wrap:anywhere; }
+  .mobile-overview-grid b { font-size:14px; line-height:1.2; }
+  .mobile-overview-grid small { font-size:11px; line-height:1.25; color:#b7cadb; }
+  .app .workspace-shortcuts,.app .desktop-home-extra,.app .risk-desktop-detail { display:none; }
+  .app .risk-mobile-brief,.app .risk-mobile-details { display:block; }
+  .risk-mobile-details summary { color:#b7cadb; font-size:12px; padding:5px 0; cursor:pointer; }
+  .risk-mobile-details p { margin:5px 0 0; }
+  .app .mobile-home-links { display:grid; gap:8px; margin:18px 0 10px; }
+  .mobile-home-links h2 { margin:0; font-size:18px; font-weight:700; color:#f1f6fb; }
+  .mobile-home-links .btn { min-height:44px; text-align:left; }
+  .app .market-strip .ms-row { grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px; }
+  .app .market-strip .ms-cell { min-width:0; padding:9px; overflow-wrap:anywhere; }
+  .app .market-strip .ms-cell b { font-size:15px; }
+  .app .market-strip .ms-cell small { font-size:11px; }
+  .app .tabs button[data-tab="today"] { order:1; }
+  .app .tabs button[data-tab="trades"] { order:2; }
+  .app .tabs button[data-tab="chat"] { order:3; }
+  .app .tabs button[data-tab="jobs"] { order:4; }
+  .app .tabs button[data-tab="more"] { order:5; }
+  .app .tabs button { min-height:54px; min-width:0; }
+  .app .home-fold > summary { min-height:44px; align-items:center; }
+  .app .home-fold > summary small { text-align:right; }
+  .app .mobile-overview-grid button:active { background:#21475a; }
+  .app .terminal [id] { scroll-margin-top:12px; }
+}
+@media (max-width:360px) {
+  .mobile-overview-grid { gap:5px; }
+  .mobile-overview-grid button { padding:8px 6px; }
+  .mobile-overview-grid b { font-size:13px; }
+  .mobile-overview-grid small { font-size:10.5px; }
+  .app .market-strip .ms-cell { padding:7px; }
+}
+
+@media (max-width:1023px) { .app .mobile-duplicate-stale { display:none; } }
