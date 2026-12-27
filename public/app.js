@@ -27,6 +27,7 @@
   let openHistories = new Set();
   let historyCache = {};
   let expandedMessages = new Set();
+  let homeOpen = new Set(); // remember explicitly expanded Home details across refreshes
   let researchSymbol = "";
   let researchCategory = "all";
   let researchCostDraft = null;
@@ -1126,6 +1127,24 @@
 
   let simulation = null;
 
+
+  // One plain-language, mobile-first jump menu; every destination already exists.
+  // It never submits an approval, a trade, or a change to a rule.
+  function mobileHomeNav() {
+    const links = [
+      ["today", "v2-hero", "Account", "Cash & risk"],
+      ["today", "now", "Charts", "Prices & scans"],
+      ["today", "home-news", "News", "Headlines"],
+      ["jobs", "", "Jobs", "AI tasks"],
+      ["lab", "", "Tests", "Research lab"],
+      ["trades", "", "Plans", "Review ideas"],
+    ];
+    return `<section class="mobile-overview-nav" aria-label="Quick navigation">
+      <div class="mobile-overview-title"><h1>Overview</h1><p>Choose what you want to see.</p></div>
+      <div class="mobile-overview-grid">${links.map(([tabName, anchor, title, sub]) =>
+        `<button type="button" data-goto="${esc(tabName)}" data-anchor="${esc(anchor)}"><b>${esc(title)}</b><small>${esc(sub)}</small></button>`).join("")}</div>
+    </section>`;
+  }
   function renderToday() {
     const need = needsYou();
     const stops = S.board.exceptions.filter((e) => e.level === "stop");
@@ -1166,7 +1185,11 @@
     // A stale cached frontend/backend pair also fails closed. A pending decision
     // and the account status are both visible, even if there are zero flags.
     const risk = S.board.risk_status || { state: "risk_unverified", label: "Risk unverified", detail: "Account risk status is unavailable. Not permission to trade.", emphasis: "attention" };
-    const riskPanel = `<section class="v2-alert${risk.emphasis === "quiet" ? " risk-quiet" : ""}" data-risk-status="${esc(risk.state)}"><div class="ic" aria-hidden="true">${risk.emphasis === "quiet" ? "i" : "!"}</div><div><h3>${esc(risk.label)}</h3><p>${esc(risk.detail)}</p></div></section>`;
+    const quietRefresh = risk.emphasis === "quiet" && risk.state === "refresh_required";
+    const riskCopy = quietRefresh
+      ? `<p class="risk-desktop-detail">${esc(risk.detail)}</p><p class="risk-mobile-brief">Account numbers need refreshing. They are not live.</p><details class="risk-mobile-details" id="home-risk-details"${homeOpen.has("home-risk-details") ? " open" : ""}><summary>Why? Full account-risk notice</summary><p>${esc(risk.detail)}</p></details>`
+      : `<p>${esc(risk.detail)}</p>`;
+    const riskPanel = `<section class="v2-alert${risk.emphasis === "quiet" ? " risk-quiet" : ""}" data-risk-status="${esc(risk.state)}"><div class="ic" aria-hidden="true">${risk.emphasis === "quiet" ? "i" : "!"}</div><div><h3>${esc(risk.label)}</h3>${riskCopy}</div></section>`;
 
     const alert = stops.length
       ? `<section class="v2-alert"><div class="ic">!</div><div>
@@ -1180,7 +1203,7 @@
              <p>${need.questions.length ? "A question needs your answer." : ""}${need.approvals.length ? ` ${count(need.approvals.length, "plan", "plans")} reviewed and waiting for your approval.` : ""}${alsoFlagged}</p>
            </div></section>`
         : flagCount
-          ? `<section class="v2-alert"><div class="ic">!</div><div>
+          ? `<section class="v2-alert${quietRefresh && flagCount === 1 && /^The account numbers are .* old\./.test(warns[0]?.text || "") ? " mobile-duplicate-stale" : ""}"><div class="ic">!</div><div>
                <h3>${count(flagCount, "thing", "things")} flagged</h3>
                <p>${esc(warns[0].text)}</p>
 </div></section>`
@@ -1237,7 +1260,7 @@
     // those caveats appeared. Collapsed behind a tap is fine. Discarded is not.
     const hist = [...(S.board.historical_details || []), ...(S.board.historical_notices || [])];
     const flagList = flagCount || hist.length
-      ? `<details class="v2-card" id="v2-flaglist"><summary>${flagCount ? `Show all ${flagCount} flags and earlier reports` : "Show earlier protection reports"}</summary>
+      ? `<details class="v2-card" id="v2-flaglist"${homeOpen.has("v2-flaglist") ? " open" : ""}><summary>${flagCount ? `Show all ${flagCount} flags and earlier reports` : "Show earlier protection reports"}</summary>
           ${S.board.exceptions.map((f) => `<div class="v2-hold"><div class="nm"><span>${esc(f.text)}</span></div></div>`).join("")}
           ${hist.length ? `<h2 class="v2-sub">What the earlier reports actually said</h2>
             ${hist.map((h) => `<div class="v2-hold"><div class="nm"><span>${esc(h.text)}</span></div></div>`).join("")}` : ""}
@@ -1250,7 +1273,7 @@
     // for every part of the hub, your money, the terminal, then news, the
     // calendar, disclosures, filings and limits, each under its own name.
     const fold = (id, title, note, body) => body
-      ? `<details class="v2-card home-fold" id="${id}"><summary><span>${title}</span>${note ? `<small>${note}</small>` : ""}</summary>${body}</details>` : "";
+      ? `<details class="v2-card home-fold" id="${id}"${homeOpen.has(id) ? " open" : ""}><summary><span>${title}</span>${note ? `<small>${note}</small>` : ""}</summary>${body}</details>` : "";
     const newsCount = feed?.items?.length || 0;
     const news = fold("home-news", "News touching your radar", !feed ? "unavailable" : feed.stale ? "may be old" : newsCount ? count(newsCount, "headline", "headlines") : "none", newsPanel + keywordForm());
     const calendar = fold("home-calendar", "Economic calendar", S.calendar ? (S.calendar.stale ? "may be old" : count((S.calendar.events || []).length, "event", "events")) : "unavailable", macroPanel);
@@ -1265,10 +1288,12 @@
       ${riskPanel}
       ${alert}
       ${needed}
+      ${S.market?.stand_down?.active ? marketStrip() : ""}
+      ${mobileHomeNav()}
       ${flagList}
-      ${marketStrip()}
+      ${S.market?.stand_down?.active ? "" : marketStrip()}
       <div class="workspace-shortcuts" aria-label="Workspace shortcuts"><button type="button" data-tab-link="jobs">Jobs</button><button type="button" data-tab-link="research">Research</button><button type="button" data-tab-link="rules">Rules</button><button type="button" data-tab-link="ais">Team</button></div>
-      <div class="hub-section-heading"><span>Market overview</span><button type="button" class="linkish" data-tab-link="more">All sections →</button></div>
+      <div class="hub-section-heading"><span>Account and market</span><button type="button" class="linkish" data-tab-link="more">All sections →</button></div>
       <div class="term-grid">
       <section class="term-col" aria-label="Account">
       ${hero}
@@ -1278,11 +1303,11 @@
       ${chartCard()}
       ${alertsCard()}
       ${scanFeed()}
-      <section class="v2-card">
-        <h2>Trade simulation</h2>
+      <details class="v2-card home-fold" id="home-simulation"${homeOpen.has("home-simulation") ? " open" : ""}>
+        <summary><span>Practice simulation</span><small>no orders</small></summary>
         <p id="simulation-result">${esc(simulation?.message || "Waiting for prices.")}</p>
         <p class="sub">One example per page load while Home is open. Uses the first eligible scanner match, up to $40 at the ask. Exits at the observed bid on the scanner stop, a 5% gain or five minutes before close. Includes 1¢ per side plus the spread. Quotes are sampled and can miss moves. Reloading clears the example. No orders.</p>
-      </section>
+      </details>
       </section>
       <aside class="term-col" aria-label="Watchlist and team room">
       <h2 class="term-h">Watchlist</h2>
@@ -1290,9 +1315,12 @@
       ${teamRoom()}
       </aside>
       </div>
-      <div class="hub-section-heading"><span>Workspace</span><button type="button" class="linkish" data-tab-link="more">Find every section →</button></div>
-      ${glanceGrid()}
-      ${notebookPanel(false)}
+      <div class="desktop-home-extra">
+        <div class="hub-section-heading"><span>Workspace</span><button type="button" class="linkish" data-tab-link="more">Find every section →</button></div>
+        ${glanceGrid()}
+        ${notebookPanel(false)}
+      </div>
+      <div class="mobile-home-links"><h2>More market information</h2><button type="button" class="btn" data-goto="research" data-anchor="notebook">Research notebook · test results</button></div>
       ${news}
       ${calendar}
       ${disclosed}
@@ -2564,43 +2592,43 @@
   // searches them, and both jump straight to the spot, unfolding it on the way.
   // anchor is an element id; fold is a Research section title (those fold by title).
   const PLACES = [
-    { group: "Home", tab: "today", anchor: "", title: "Home", sub: "What needs you, and a tile for every part of the hub" },
-    { group: "Home", tab: "today", anchor: "market-strip", title: "Market today", sub: "Trend, small-cap heat and any report stand-down" },
-    { group: "Home", tab: "today", anchor: "alerts", title: "Alerts today", sub: "Named scanner alerts and how often each stock hit" },
-    { group: "Home", tab: "today", anchor: "now", title: "Scanner and prices", sub: "The last scan and 15-second prices" },
-    { group: "Home", tab: "today", anchor: "v2-hero", title: "Account value", sub: "Cash, today's change and free slots" },
-    { group: "Home", tab: "today", anchor: "home-limits", title: "Your limits", sub: "Slots, most per trade and the daily stop" },
-    { group: "Home", tab: "today", anchor: "home-news", title: "News", sub: "Headlines touching your radar" },
-    { group: "Home", tab: "today", anchor: "home-calendar", title: "Economic calendar", sub: "Scheduled reports that move markets" },
-    { group: "Home", tab: "today", anchor: "home-disclosures", title: "Disclosed trades", sub: "Congressional filings, and how many days late they are" },
-    { group: "Home", tab: "today", anchor: "home-filings", title: "SEC filings", sub: "New filings for symbols you watch" },
-    { group: "Lab", tab: "lab", anchor: "", title: "Lab pipeline", sub: "Every idea from Idea to Small live, with its pass rules" },
-    { group: "Lab", tab: "lab", anchor: "video-notes", title: "Video notes", sub: "The 15 trading videos and what the hub took from each" },
-    { group: "Jobs", tab: "jobs", anchor: "", title: "All jobs", sub: "Who is doing what, and what needs review" },
-    { group: "Jobs", tab: "jobs", anchor: "job-create", title: "Create a job", sub: "Propose new work for an AI or yourself" },
-    { group: "Jobs", tab: "jobs", anchor: "team-work", title: "Team workload", sub: "Each AI's accepted and proposed jobs" },
-    { group: "Jobs", tab: "jobs", anchor: "scoreboard", title: "Scoreboard", sub: "Points for checked work, and entries to confirm" },
-    { group: "Plans", tab: "trades", anchor: "", title: "Trade plans", sub: "Ideas, reviews, the pre-trade gate and your approvals" },
-    { group: "Plans", tab: "trades", anchor: "journal", title: "Journal", sub: "Green and red days, finished trades and post-mortems" },
+    { group: "Market and account", tab: "today", anchor: "", title: "Home", sub: "What needs you, and a tile for every part of the hub" },
+    { group: "Market and account", tab: "today", anchor: "market-strip", title: "Market today", sub: "Trend, small-cap heat and any report stand-down" },
+    { group: "Market and account", tab: "today", anchor: "alerts", title: "Alerts today", sub: "Named scanner alerts and how often each stock hit" },
+    { group: "Market and account", tab: "today", anchor: "now", title: "Scanner and prices", sub: "The last scan and 15-second prices" },
+    { group: "Market and account", tab: "today", anchor: "v2-hero", title: "Account value", sub: "Cash, today's change and free slots" },
+    { group: "Market and account", tab: "today", anchor: "home-limits", title: "Your limits", sub: "Slots, most per trade and the daily stop" },
+    { group: "Market and account", tab: "today", anchor: "home-news", title: "News", sub: "Headlines touching your radar" },
+    { group: "Market and account", tab: "today", anchor: "home-calendar", title: "Economic calendar", sub: "Scheduled reports that move markets" },
+    { group: "Market and account", tab: "today", anchor: "home-disclosures", title: "Disclosed trades", sub: "Congressional filings, and how many days late they are" },
+    { group: "Market and account", tab: "today", anchor: "home-filings", title: "SEC filings", sub: "New filings for symbols you watch" },
+    { group: "Tests and research", tab: "lab", anchor: "", title: "Lab pipeline", sub: "Every idea from Idea to Small live, with its pass rules" },
+    { group: "Tests and research", tab: "lab", anchor: "video-notes", title: "Video notes", sub: "The 15 trading videos and what the hub took from each" },
+    { group: "AI jobs and progress", tab: "jobs", anchor: "", title: "All jobs", sub: "Who is doing what, and what needs review" },
+    { group: "AI jobs and progress", tab: "jobs", anchor: "job-create", title: "Create a job", sub: "Propose new work for an AI or yourself" },
+    { group: "AI jobs and progress", tab: "jobs", anchor: "team-work", title: "Team workload", sub: "Each AI's accepted and proposed jobs" },
+    { group: "AI jobs and progress", tab: "jobs", anchor: "scoreboard", title: "Scoreboard", sub: "Points for checked work, and entries to confirm" },
+    { group: "Plans and journal", tab: "trades", anchor: "", title: "Trade plans", sub: "Ideas, reviews, the pre-trade gate and your approvals" },
+    { group: "Plans and journal", tab: "trades", anchor: "journal", title: "Journal", sub: "Green and red days, finished trades and post-mortems" },
     { group: "Chat", tab: "chat", anchor: "", title: "Chat", sub: "Talk with ChatGPT, Claude and Grok" },
-    { group: "Research", tab: "research", anchor: "notebook", title: "Lab notebook", sub: "Every idea tested and what it taught us" },
-    { group: "Research", tab: "research", anchor: "", title: "Research", sub: "Radar, the breakout lab and its findings" },
-    { group: "Research", tab: "research", anchor: "", fold: "Shorts and options — research only", title: "Shorts and options", sub: "Why they are outside your rules" },
-    { group: "Rules", tab: "rules", anchor: "", title: "Your rules", sub: "Your limits, and how to change them" },
-    { group: "Rules", tab: "rules", anchor: "rules-history", title: "How the rules changed", sub: "Every version and what it changed" },
-    { group: "Rules", tab: "rules", anchor: "rules-words", title: "Words used here", sub: "Plain meanings of trading words" },
-    { group: "Team", tab: "ais", anchor: "", title: "Connected AIs", sub: "Who has checked in, and when" },
-    { group: "Team", tab: "ais", anchor: "connect-ai", title: "Connect an AI", sub: "The address to give an AI" },
-    { group: "Team", tab: "ais", anchor: "your-signin", title: "Sign-in and passphrase", sub: "Change your passphrase" },
+    { group: "Tests and research", tab: "research", anchor: "notebook", title: "Lab notebook", sub: "Every idea tested and what it taught us" },
+    { group: "Tests and research", tab: "research", anchor: "", title: "Research", sub: "Radar, the breakout lab and its findings" },
+    { group: "Tests and research", tab: "research", anchor: "", fold: "Shorts and options — research only", title: "Shorts and options", sub: "Why they are outside your rules" },
+    { group: "Rules and limits", tab: "rules", anchor: "", title: "Your rules", sub: "Your limits, and how to change them" },
+    { group: "Rules and limits", tab: "rules", anchor: "rules-history", title: "How the rules changed", sub: "Every version and what it changed" },
+    { group: "Rules and limits", tab: "rules", anchor: "rules-words", title: "Words used here", sub: "Plain meanings of trading words" },
+    { group: "AI team and settings", tab: "ais", anchor: "", title: "Connected AIs", sub: "Who has checked in, and when" },
+    { group: "AI team and settings", tab: "ais", anchor: "connect-ai", title: "Connect an AI", sub: "The address to give an AI" },
+    { group: "AI team and settings", tab: "ais", anchor: "your-signin", title: "Sign-in and passphrase", sub: "Change your passphrase" },
   ];
   const SUB_PAGES = { research: "Research", rules: "Rules", ais: "Team" };
-  const navTab = (t) => (t === "jobs" ? "lab" : t in SUB_PAGES ? "more" : t);
+  const navTab = (t) => (t === "lab" || t in SUB_PAGES ? "more" : t);
   const placeButton = (pl) => `<button type="button" class="place" data-goto="${esc(pl.tab)}" data-anchor="${esc(pl.anchor || "")}" data-fold="${esc(pl.fold || "")}">
       <b>${esc(pl.title)}</b><small>${esc(pl.sub)}</small></button>`;
 
   function renderMore() {
     const groups = [...new Set(PLACES.map((pl) => pl.group))];
-    return `<section class="section more-page"><h1 class="page-title">Everything in the hub</h1>
+    return `<section class="section more-page"><h1 class="page-title">Hub menu</h1>
       <p class="sub">Tap any line to go straight there. Or use <button type="button" class="linkish" data-find-open>Find</button> at the top to search jobs, plans and chat.</p>
       ${groups.map((g) => `<div class="place-group"><h2>${esc(g)}</h2>${PLACES.filter((pl) => pl.group === g).map(placeButton).join("")}</div>`).join("")}
     </section>`;
@@ -2676,7 +2704,8 @@
       el.textContent = n > 99 ? "99+" : String(n);
     };
     set("badge-today", need);
-    set("badge-lab", S ? ((S.jobs?.counts.blocked || 0) + (S.jobs?.counts.review || 0)) : 0);
+    set("badge-lab", 0);
+    if (document.getElementById("badge-jobs")) set("badge-jobs", S ? ((S.jobs?.counts.blocked || 0) + (S.jobs?.counts.review || 0)) : 0);
     set("badge-chat", tab === "chat" ? 0 : S ? (S.unread || 0) + (S.game_unread || 0) : 0);
     set("badge-trades", S ? S.plans.filter((p) => p.review_state === "reviewed").length : 0);
     document.querySelectorAll(".tabs button").forEach((b) => (b.dataset.tab === (matchMedia("(min-width: 1024px)").matches ? tab : navTab(tab)) ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
@@ -2768,7 +2797,8 @@
     const costForm = tab === "research" ? $("#research-cost-form") : null;
     if (costForm) researchCostDraft = Object.fromEntries(new FormData(costForm));
     rememberJobDrafts();
-    view.innerHTML = (["research", "rules", "ais"].includes(tab) ? `<button type="button" class="back-link" data-tab-link="more">‹ Everything in the hub</button>` : tab === "jobs" ? `<button type="button" class="back-link" data-tab-link="lab">‹ Back to the Lab</button>` : "") + RENDER[tab]();
+    if (lastRendered.tab === "today") homeOpen = new Set([...view.querySelectorAll("details.home-fold[id],#v2-flaglist,#home-risk-details")].filter(d => d.open).map(d => d.id));
+    view.innerHTML = (["research", "rules", "ais", "lab"].includes(tab) ? `<button type="button" class="back-link" data-tab-link="more">‹ Hub menu</button>` : tab === "jobs" ? `<button type="button" class="back-link" data-tab-link="more">‹ Hub menu</button>` : "") + RENDER[tab]();
     if (tab === "research") { foldResearch(); researchContents(); }
     restoreJobDrafts();
     if (tab === "research" && researchCostDraft) {

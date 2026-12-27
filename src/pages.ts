@@ -111,14 +111,14 @@ export function appShell(): Response {
   <main id="view" class="view" tabindex="-1"><p class="quiet pad">Loading the hub…</p></main>
   <nav class="tabs" aria-label="Sections">
     <button type="button" data-tab="today" aria-current="page"><span class="nav-icon" aria-hidden="true">◈</span>Home<span class="badge" id="badge-today" hidden></span></button>
-    <button type="button" data-tab="lab"><span class="nav-icon" aria-hidden="true">⚗</span>Lab<span class="badge" id="badge-lab" hidden></span></button>
+    <button type="button" class="desktop-tab" data-tab="lab"><span class="nav-icon" aria-hidden="true">⚗</span>Lab<span class="badge" id="badge-lab" hidden></span></button>
     <button type="button" data-tab="chat"><span class="nav-icon" aria-hidden="true">◌</span>Chat<span class="badge" id="badge-chat" hidden></span></button>
     <button type="button" data-tab="trades"><span class="nav-icon" aria-hidden="true">↗</span>Plans<span class="badge" id="badge-trades" hidden></span></button>
-    <button type="button" class="desktop-tab" data-tab="jobs"><span class="nav-icon" aria-hidden="true">▤</span>Jobs</button>
+    <button type="button" data-tab="jobs"><span class="nav-icon" aria-hidden="true">▤</span>Jobs<span class="badge" id="badge-jobs" hidden></span></button>
     <button type="button" class="desktop-tab" data-tab="research"><span class="nav-icon" aria-hidden="true">⌁</span>Research</button>
     <button type="button" class="desktop-tab" data-tab="rules"><span class="nav-icon" aria-hidden="true">◇</span>Rules</button>
     <button type="button" class="desktop-tab" data-tab="ais"><span class="nav-icon" aria-hidden="true">◎</span>Team</button>
-    <button type="button" data-tab="more"><span class="nav-icon" aria-hidden="true">☰</span>More<span class="badge" id="badge-more" hidden></span></button>
+    <button type="button" data-tab="more"><span class="nav-icon" aria-hidden="true">☰</span>Menu<span class="badge" id="badge-more" hidden></span></button>
   </nav>
   <div class="sheet" id="sheet" hidden>
     <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
