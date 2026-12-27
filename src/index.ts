@@ -343,6 +343,12 @@ async function apiRoute(request: Request, env: HubEnv, url: URL, ctx: ExecutionC
     }
   }
 
+  if (path === "/api/bars" && method === "GET") {
+    const symbol = url.searchParams.get("symbol") ?? "";
+    const result = await ticks.chartForOwner(env, symbol, Date.now());
+    return json(result, result.state === "invalid_symbol" || result.state === "not_watched" ? 400 : 200);
+  }
+
   if (path === "/api/ticks" && method === "GET") {
     return json(await ticks.forOwner(env, Date.now()));
   }
