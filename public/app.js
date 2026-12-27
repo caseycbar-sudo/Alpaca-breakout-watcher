@@ -1824,6 +1824,7 @@
         <div><dt>Likely loss if wrong</dt><dd>${esc(money(p.est_loss_at_stop) ?? "Not set")}</dd></div>
         <div><dt>Good until</dt><dd>${esc(shortDate(p.good_until))}</dd></div>
       </dl>
+      ${planCostHtml(p)}
       ${p.wrong_if ? `<p class="state"><strong>Wrong if:</strong> ${esc(p.wrong_if)}</p>` : ""}
       <ol class="steps">
         <li class="done">Written by ${esc(p.author_name)}</li>
@@ -1846,6 +1847,35 @@
       </div>
       ${history ? `<ul class="history">${history.map((h) => `<li><strong>${esc(h.actor_name)}</strong> ${esc(h.action)} <span class="quiet">${esc(clock(h.at))}</span></li>`).join("")}</ul>` : ""}
     </article>`;
+  }
+
+  // Read-only cost illustration; source is the server's existing modeled
+  // cost assumptions, not an executable order or actual broker bill.
+  function planCostHtml(p) {
+    const data = typeof S !== "undefined" && S ? S.plan_costs?.[p.id] : null;
+    if (!data || p.record_kind === "existing_holding" || p.order_state !== "none") return "";
+    const number = (v) => typeof v === "number" && Number.isFinite(v);
+    const dollars = (v) => number(v) ? money(v) ?? "Unknown" : "Unknown";
+    const percent = (v) => number(v) ? v.toFixed(2) + "%" : "Unknown";
+    const risk = S.board?.risk_status;
+    const spread = data.observed_scan_spread;
+    const share = data.cost_share_of_risk_percent;
+    const warning = number(share) && number(data.cost_warn_percent) && share > data.cost_warn_percent;
+    return `<details class="plan-cost"><summary><b>What would it really cost?</b> · ${esc(data.state === "modeled" ? dollars(data.modeled_stop_loss) + " modeled stop loss" : "Numbers unknown")}</summary>
+      <dl>
+        <div><dt>Position amount</dt><dd>${esc(dollars(data.notional))}</dd></div>
+        <div><dt>Loss at the stated stop, before costs</dt><dd>${esc(dollars(data.gross_stop_risk))}</dd></div>
+        <div><dt>Modeled round-trip cost</dt><dd>${esc(dollars(data.modeled_round_trip_cost))} (${esc(percent(data.cost_per_side_percent))} per side)</dd></div>
+        <div><dt>Cost as share of stop risk</dt><dd>${esc(percent(share))}${warning ? " · Above model warning threshold" : ""}</dd></div>
+        <div><dt>Modeled loss at stop, including costs</dt><dd>${esc(dollars(data.modeled_stop_loss))}</dd></div>
+        <div><dt>Illustration: exit ${esc(percent(data.illustrative_gap_percent_below_stop))} below stop</dt><dd>${esc(dollars(data.illustrative_gap_loss))}</dd></div>
+        <div><dt>Modeled target return after costs</dt><dd>${esc(dollars(data.modeled_target_net))}</dd></div>
+        <div><dt>Last scan-reported spread (not live)</dt><dd>${spread ? esc(percent(spread.percent)) : "Unknown"}</dd></div>
+      </dl>
+      ${spread ? `<p class="meta">Reported by ${esc(spread.source)} at scan ${esc(spread.scan_at)}. Not a live spread or guaranteed fill.</p>` : ""}
+      <p class="meta">Model uses the stated position amount and assumes entry at the planned price. Actual brokerage fees, spread cost, slippage and fill prices are unknown; no observed spread is added on top of the model. A stop does not cap losses; a gap can be worse than the illustration.</p>
+      <p class="meta">Account: ${esc(risk?.label || "Unknown")}. ${esc(risk?.detail || "Fresh account numbers required before any decision.")} Display only, not permission to trade.</p>
+    </details>`;
   }
 
   // A plan carries its own expiry date and nothing ever read it, so Grok's two
