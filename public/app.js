@@ -14,6 +14,7 @@
 
   let S = null; // latest state from the server
   let labRefreshRunning = false;
+  let HEALTH = null, HEALTH_AT = 0, HEALTH_OPEN = null; // "Is everything working?", see pollHealth
   let TICKS = null, TICKS_AT = 0; const TICK_HIST = {}; // 15-second market data, see pollTicks
   let tab = TABS.includes(sessionStorage.getItem("tab")) ? sessionStorage.getItem("tab") : "today";
   let olderChat = []; // pages loaded with "Show earlier messages"
@@ -641,6 +642,71 @@
     const line = pts.map((v, i) => `${Math.round(i * step)},${Math.round(22 - (v / 100) * 20)}`).join(" ");
     return `<svg class="heat-spark" viewBox="0 0 100 24" role="img" aria-label="Heat over the last ${pts.length} trading days"><polyline points="${line}"></polyline></svg>`;
   }
+  // "Is everything working?" (Casey, Dec 26). Green only when every part gave a
+  // real answer. Something the hub could not check is "can't tell", never fine.
+  function healthChecks(health) {
+    const now = S.server_time || Date.now(), out = [];
+    const clock = scanClock(now, S.radar?.generated_at, S.radar?.market?.is_open, S.radar?.market?.next_open);
+    const resting = clock.state === "closed" || clock.state === "idle";
+    const add = (name, state, text, extra = {}) => out.push({ name, state, text, ...extra });
+    const old = !health || !Array.isArray(health.checks) || !(Math.abs(Date.now() - Date.parse(health.checked_at)) < 15 * 60000);
+    const remote = (id, name) => {
+      const c = old ? null : health.checks.find((x) => x.id === id);
+      if (!c) return add(name, "unknown", health?.failed ? "The hub could not check this just now." : health ? "The last check is too old to trust." : "Checking…");
+      add(name, ["ok", "problem"].includes(c.state) ? c.state : "unknown", c.text, { since: c.since, fix: c.fix, link: c.link });
+    };
+    remote("scanner", "Scanner runs");
+    if (!S.radar || clock.state === "unknown") add("Latest scan", "unknown", "No scan with a usable time has reached the hub.");
+    else if (clock.state === "late") add("Latest scan", "problem", `The last one was ${longSince(clock.since)} ago.`, { fix: "Look at Scanner runs above. If that is fine, ask an AI to check." });
+    else if (resting) add("Latest scan", "rest", "Market closed. Scans start again when it opens.");
+    else if (/nightly/.test(String(S.radar.arrived_via || ""))) add("Latest scan", "unknown", "Only the nightly copy arrived, not a live scan.");
+    else {
+      const cover = scanCoverageStatus(S.radar);
+      add("Latest scan", ["partial", "unknown", "no-evaluation"].includes(cover.state) ? "unknown" : "ok", `${cover.title}, ${longSince(clock.since)} ago.`);
+    }
+    remote("chart_key", "Chart prices");
+    const feed = S.news;
+    if (!feed) add("News", "unknown", "No news update has reached the hub.");
+    else if (!feed.stale) add("News", "ok", `Updated ${feed.age_minutes < 1 ? "under a minute" : count(feed.age_minutes, "minute", "minutes")} ago.`);
+    else if (resting) add("News", "rest", `Last updated ${longSince(feed.age_minutes * 60)} ago. It updates while the market is open.`);
+    else add("News", "problem", `No update for ${longSince(feed.age_minutes * 60)}.`, { fix: "News comes with each scan, so check the scanner first." });
+    const snap = S.board?.snapshot, ask = { ask: true };
+    if (!snap) add("Account numbers", "unknown", "None have been reported.", ask);
+    else if (!snap.stale) add("Account numbers", "ok", `${snap.age_words} old, from ${snap.reported_by}.`, ask);
+    else if (resting && S.board.risk_status?.emphasis === "quiet") add("Account numbers", "rest", `${snap.age_words} old, from ${snap.reported_by}. The market is closed and that report showed nothing open.`, ask);
+    else add("Account numbers", "problem", `${snap.age_words} old, from ${snap.reported_by}.`, { fix: "Ask for fresh numbers before any decision.", ...ask });
+    return out;
+  }
+
+  function healthPanel() {
+    const health = typeof HEALTH !== "undefined" ? HEALTH : null;
+    const rows = healthChecks(health);
+    const bad = rows.filter((r) => r.state === "problem"), unsure = rows.filter((r) => r.state === "unknown");
+    const state = bad.length ? "problem" : !health ? "checking" : unsure.length ? "unknown" : "ok";
+    const head = bad.length ? `${count(bad.length, "thing needs", "things need")} attention`
+      : state === "checking" ? "Checking that everything works…"
+      : unsure.length ? `Can't confirm ${unsure.length} of ${rows.length} parts`
+      : "Everything is working";
+    const first = bad[0] || (health ? unsure[0] : null);
+    const line = first ? `${first.name}: ${first.text}` : state === "ok" && rows.some((r) => r.state === "rest") ? "Market closed. Some parts are resting until it opens." : "";
+    const words = { ok: "Working", problem: "Needs attention", unknown: "Can't tell", rest: "Resting" };
+    const chosen = typeof HEALTH_OPEN !== "undefined" ? HEALTH_OPEN : null;
+    const wake = S.helpers?.wake;
+    const woken = wake?.enabled ? [["claude", "Claude"], ["grok", "Grok"]].filter(([w]) => wake[w]?.set_up && !wake[w].last_problem).map(([, n]) => n) : [];
+    return `<details class="health" id="health" data-health="${state}"${(chosen ?? bad.length > 0) ? " open" : ""}>
+      <summary><span class="health-dot" aria-hidden="true"></span><span class="health-head"><b>${esc(head)}</b>${line ? `<small>${esc(line)}</small>` : ""}</span></summary>
+      <ul>${rows.map((r) => {
+        const began = r.state === "problem" && Number.isFinite(Date.parse(r.since || "")) ? new Date(r.since).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }) : "";
+        const link = /^https:\/\/(github\.com|dash\.cloudflare\.com)\//.test(r.link || "") ? r.link : "";
+        return `<li data-check="${r.state}"><div class="health-row"><b>${esc(r.name)}</b><span class="health-word">${words[r.state]}</span></div>
+          <p>${esc(r.text)}${began ? ` Since ${esc(began)}.` : ""}</p>
+          ${r.fix && r.state === "problem" ? `<p class="health-fix"><b>To fix it:</b> ${esc(r.fix)}${link ? ` <a href="${esc(link)}" target="_blank" rel="noopener noreferrer">Open that page</a>` : ""}</p>` : ""}
+          ${r.ask ? `<button type="button" class="health-ask" data-ask-snapshot>Ask for fresh numbers</button>
+          <p class="health-note">${woken.length ? `Posts a request in the chat and tries to wake ${esc(woken.join(" and "))}.` : "Posts a request in the chat. The AIs see it when they next check in."}</p>` : ""}</li>`;
+      }).join("")}</ul>
+    </details>`;
+  }
+
   function marketStrip() {
     const m = S.market;
     if (!m) return "";
@@ -1262,6 +1328,7 @@
     const disclosed = fold("home-disclosures", "Disclosed trades", disclosedNote, disclosedHtml);
     const limits = fold("home-limits", "Your limits", `${r.slots_left} of ${r.max_positions} slots free`, rules);
     return `<div class="v2 command-view terminal">
+      ${healthPanel()}
       ${riskPanel}
       ${alert}
       ${needed}
@@ -2825,7 +2892,7 @@
     sessionStorage.setItem("tab", tab);
     render(true);
     if (scrollTop && tab !== "chat") window.scrollTo(0, 0);
-    if (tab === "today") pollTicks();
+    if (tab === "today") { pollTicks(); pollHealth(); }
   }
 
   async function refresh(force) {
@@ -2957,6 +3024,12 @@
     if (t.dataset.openFold) { researchOpen.add(t.dataset.openFold); sessionStorage.setItem("researchOpen", JSON.stringify([...researchOpen])); }
     if (t.dataset.tabLink) return go(t.dataset.tabLink);
     if (t.id === "retry") return refresh(true);
+    if (t.hasAttribute("data-ask-snapshot")) {
+      t.disabled = true;
+      // The same ten minutes share one key, so a second tap never posts twice.
+      return act(() => api("/api/chat", { channel: "main", idempotency_key: `ask-snapshot-${Math.floor(Date.now() / 600000)}`,
+        body: "Please report fresh account numbers to the board (report_snapshot). Read only: don't place, change or cancel anything." }), "Asked in the chat");
+    }
     if (t.dataset.answer) {
       t.disabled = true;
       return act(() => api(`/api/decisions/${t.dataset.answer}/answer`, { answer: t.dataset.text }), "Answered. Your AIs will see it when they next check in.");
@@ -3227,6 +3300,23 @@
   // 15-second market data for the Now screen. Crossings follow ChatGPT #822:
   // only two consecutive fresh trades on either side of the level count; after
   // a first load, a gap or a stale tile we only say above or below.
+  // Remember it when Casey opens or closes the line himself. A "toggle" listener
+  // would also fire when the page redraws it, and could never tell the two apart.
+  view.addEventListener("click", (e) => {
+    const line = e.target.closest("#health > summary");
+    if (line) HEALTH_OPEN = !line.parentElement.open;
+  });
+
+  async function pollHealth() {
+    if (document.visibilityState !== "visible" || tab !== "today" || Date.now() - HEALTH_AT < 300000) return;
+    HEALTH_AT = Date.now();
+    try { HEALTH = await api("/api/health"); }
+    catch { HEALTH = { failed: true, checks: [] }; HEALTH_AT = Date.now() - 240000; } // try again in a minute
+    const el = document.getElementById("health");
+    if (el && S) el.outerHTML = healthPanel();
+  }
+  setInterval(pollHealth, 15000);
+
   async function pollTicks() {
     if (document.visibilityState !== "visible" || tab !== "today") return;
     // Closed or switched off: ask again every 5 minutes, not every 15 seconds.
@@ -3435,5 +3525,5 @@
     }
   }
 
-  refresh(true).then(pollTicks);
+  refresh(true).then(() => { pollTicks(); pollHealth(); });
 })();
