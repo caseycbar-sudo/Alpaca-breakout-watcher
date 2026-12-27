@@ -649,7 +649,11 @@
     const clock = scanClock(now, S.radar?.generated_at, S.radar?.market?.is_open, S.radar?.market?.next_open);
     const resting = clock.state === "closed" || clock.state === "idle";
     const add = (name, state, text, extra = {}) => out.push({ ...extra, name, state, text });
-    const old = !health || !Array.isArray(health.checks) || !(Math.abs(Date.now() - Date.parse(health.checked_at)) < 15 * 60000);
+    // Age by the hub's own clock plus the time since it arrived. A negative age is not an age.
+    const within = (ms, most) => Number.isFinite(ms) && ms >= 0 && ms <= most;
+    const checked = Date.parse(health?.checked_at || "");
+    const old = !health || !Array.isArray(health.checks) || !within(health.server_time - checked, 15 * 60000)
+      || !within(health.server_time - checked + Date.now() - health.arrived, 15 * 60000);
     const remote = (id) => old ? null : health.checks.find((x) => x.id === id);
     const cannot = health?.failed ? "The hub could not check this just now." : health ? "The last check is too old to trust." : "Checking…";
     const at = (iso) => new Date(iso).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
@@ -657,10 +661,10 @@
     const scanner = remote("scanner"), ran = Date.parse(scanner?.at || "");
     if (!scanner) add("Scanner runs", "unknown", cannot);
     else if (scanner.state === "problem") add("Scanner runs", "problem", scanner.text, scanner);
-    else if (scanner.state !== "ok" || !Number.isFinite(ran)) add("Scanner runs", "unknown", scanner.text);
+    else if (scanner.state !== "ok" || !(checked >= ran)) add("Scanner runs", "unknown", scanner.text);
     // A pass only proves the key worked then. On Dec 26 it died minutes after one.
     else if (resting) add("Scanner runs", "rest", `Last run passed ${at(scanner.at)}. Nothing has tested it since.`);
-    else if (now - ran > 30 * 60000) add("Scanner runs", "unknown", `The last run that passed was ${at(scanner.at)}. That is too long ago to count.`);
+    else if (!within(checked - ran, 30 * 60000)) add("Scanner runs", "unknown", `The last run that passed was ${at(scanner.at)}. That is too long ago to count.`);
     else add("Scanner runs", "ok", `Last run passed ${at(scanner.at)}.`);
 
     if (!S.radar || clock.state === "unknown") add("Latest scan", "unknown", "No scan with a usable time has reached the hub.");
@@ -679,7 +683,7 @@
     else add("Price key", ["ok", "problem"].includes(key.state) ? key.state : "unknown", key.text, key);
 
     const feed = S.news, age = feed?.age_minutes;
-    const got = Number.isFinite(age) && age >= 0 && Number.isFinite(feed.received_at) && feed.received_at <= now + 5 * 60000;
+    const got = Number.isFinite(age) && age >= 0 && Number.isFinite(feed.received_at) && feed.received_at > 0 && feed.received_at <= now;
     if (!feed || !got) add("News", "unknown", "No news update with a usable time has reached the hub.");
     else if (feed.stale === false && age <= 15) add("News", "ok", `Updated ${age < 1 ? "under a minute" : count(age, "minute", "minutes")} ago.`);
     else if (resting) add("News", "rest", `Last updated ${longSince(age * 60)} ago. It updates while the market is open.`);
@@ -724,6 +728,7 @@
           ${r.ask ? `<button type="button" class="health-ask" data-ask-snapshot>Ask for fresh numbers</button>
           <p class="health-note">${woken.length ? `Posts a request in the chat and tries to wake ${esc(woken.join(" and "))}.` : "Posts a request in the chat. The AIs see it when they next check in."}</p>` : ""}</li>`;
       }).join("")}</ul>
+      <p class="health-foot">This checks connections and how fresh the data is. It never means a trade is safe.</p>
     </details>`;
   }
 
@@ -3330,7 +3335,7 @@
   async function pollHealth() {
     if (document.visibilityState !== "visible" || tab !== "today" || Date.now() - HEALTH_AT < 300000) return;
     HEALTH_AT = Date.now();
-    try { HEALTH = await api("/api/health"); }
+    try { HEALTH = { ...await api("/api/health"), arrived: Date.now() }; }
     catch { HEALTH = { failed: true, checks: [] }; HEALTH_AT = Date.now() - 240000; } // try again in a minute
     const el = document.getElementById("health");
     if (el && S) el.outerHTML = healthPanel();

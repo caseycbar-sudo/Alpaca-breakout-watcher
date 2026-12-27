@@ -355,7 +355,8 @@ async function apiRoute(request: Request, env: HubEnv, url: URL, ctx: ExecutionC
   }
 
   if (path === "/api/health" && method === "GET") {
-    return json(await health.check(env, Date.now()));
+    const result = await health.check(env, Date.now());
+    return json({ ...result, server_time: Date.now() }); // so the page can age it by the hub's clock, not the phone's
   }
 
   if (path === "/api/state" && method === "GET") {

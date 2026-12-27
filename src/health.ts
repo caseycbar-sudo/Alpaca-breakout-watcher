@@ -12,7 +12,6 @@ const KEY = "health_latest";
 const FRESH_MS = 5 * 60_000;
 const TIMEOUT_MS = 10_000;
 const MAX_LOG = 2_000_000;
-const SKEW_MS = 5 * 60_000;
 // Where GitHub keeps job logs. Anywhere else is not followed.
 const LOG_HOST = /^(productionresultssa\d+\.blob\.core\.windows\.net|[a-z0-9-]+\.actions\.githubusercontent\.com)$/;
 const API = "https://api.github.com/repos/caseycbar-sudo/driftline-watcher";
@@ -102,7 +101,7 @@ export async function checkScanner(env: Env, nowMs: number, before: Check | unde
   }
   // A canceled run says nothing about whether the scanner works.
   const when = (v: unknown) => typeof v === "string" && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(v) ? Date.parse(v) : NaN;
-  const usable = (r: any) => Number.isSafeInteger(r?.id) && when(r.updated_at) >= when(r.created_at) && when(r.updated_at) <= nowMs + SKEW_MS;
+  const usable = (r: any) => Number.isSafeInteger(r?.id) && when(r.updated_at) >= when(r.created_at) && when(r.updated_at) <= nowMs;
   const real = runs.filter((r) => usable(r) && SCAN_EVENTS.includes(r?.event) && ["success", "failure", "timed_out", "startup_failure"].includes(r.conclusion));
   const last = real[0];
   if (!last) return say("unknown", "", "No finished scanner run was found.");
@@ -152,10 +151,11 @@ const NAMES: Record<Check["id"], string> = { scanner: "The scanner", chart_key: 
  * and says nothing. Returns false when it lost.
  */
 async function save(env: Env, health: Health): Promise<boolean> {
+  const saved = JSON.stringify(health);
   const store = () => env.DB.prepare(
     `INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value
      WHERE NOT json_valid(settings.value) OR COALESCE(json_extract(settings.value, '$.checked_at'), '') < ?3`,
-  ).bind(KEY, JSON.stringify(health), health.checked_at);
+  ).bind(KEY, saved, health.checked_at);
   const steps = [store()];
   for (const c of health.checks) {
     if (c.state === "unknown") continue; // could not look: neither broken nor fixed
@@ -166,13 +166,14 @@ async function save(env: Env, health: Health): Promise<boolean> {
     if (said === now) continue;
     const body = now !== "ok" ? `**Something stopped working.** ${c.text} ${c.fix} ${c.link}`.trim()
       : said !== null ? `**${NAMES[c.id]}: working again.**` : null;
-    const mine = `(SELECT json_extract(value, '$.checked_at') FROM settings WHERE key = '${KEY}') = ?1 AND (SELECT value FROM settings WHERE key = ?2) IS ?3`;
+    // The saved result must be exactly this one. Two checks can share a time and disagree.
+    const mine = `(SELECT value FROM settings WHERE key = '${KEY}') = ?1 AND (SELECT value FROM settings WHERE key = ?2) IS ?3`;
     if (body) steps.push(env.DB.prepare(
       `INSERT INTO messages (author_kind, author_id, author_name, body, created_at) SELECT 'system', 'hub', 'Hub', ?4, ?5 WHERE ${mine}`,
-    ).bind(health.checked_at, key, said, body, Date.now()));
+    ).bind(saved, key, said, body, Date.now()));
     steps.push(env.DB.prepare(
       `INSERT INTO settings (key, value) SELECT ?2, ?4 WHERE ${mine} ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-    ).bind(health.checked_at, key, said, now));
+    ).bind(saved, key, said, now));
   }
   try {
     return (await env.DB.batch(steps))[0].meta.changes === 1;

@@ -165,7 +165,7 @@ describe("is everything working", () => {
   });
 
   it("does not count a run with a broken or future time", async () => {
-    const odd = [{ ...run(9, "success", "2026-12-28T13:59:00Z"), updated_at: "2026-12-28T15:00:00Z" }, { ...run(8, "success", "2026-12-28T13:58:00Z"), id: "8" },
+    const odd = [{ ...run(9, "success", "2026-12-28T13:59:00Z"), updated_at: "2026-12-28T14:00:01Z" }, { ...run(8, "success", "2026-12-28T13:58:00Z"), id: "8" },
       { ...run(7, "success", "x") }, { ...run(6, "success", "2026-12-28T13:57:00Z"), updated_at: "2026-12-28T13:00:00Z" }];
     expect((await health.checkScanner(on, NOW, undefined, world({ runs: odd }).fetcher)).state).toBe("unknown");
     expect(await health.checkScanner(on, NOW, undefined, world().fetcher)).toMatchObject({ state: "ok", at: "2026-12-28T13:55:00Z" });
@@ -195,6 +195,42 @@ describe("is everything working", () => {
     expect(late.checks.every((c) => c.state === "ok")).toBe(true); // it hands back the newer answer
     expect((await health.stored(base))!.checked_at).toBe(new Date(NOW + 1000).toISOString());
     expect(await said()).toEqual([]);
+  });
+
+  it("two checks with the same time and different answers: only the saved one speaks", async () => {
+    const step = 6 * 60_000;
+    for (const [n, first, second] of [[1, 401, 200], [3, 200, 401]] as const) {
+      const price = (s: number) => world({ price: s === 200 ? undefined : json({}, s) }).fetcher;
+      const [a, b] = await Promise.all([health.check(on, NOW + n * step, price(first)), health.check(on, NOW + n * step, price(second))]);
+      const kept = by((await health.stored(base))!, "chart_key").state;
+      expect([by(a, "chart_key").state, by(b, "chart_key").state]).toEqual([kept, kept]);
+      const last = (await base.DB.prepare(`SELECT value FROM settings WHERE key = 'health_said_chart_key'`).first() as any).value;
+      expect(last).toBe(kept === "ok" ? "ok" : "key_refused");
+    }
+    // One message at most per real change, and the newest one matches what is saved.
+    const all = await said();
+    const kept = by((await health.stored(base))!, "chart_key").state;
+    if (all.length) expect(/working again/.test(all[all.length - 1])).toBe(kept === "ok");
+    for (let i = 1; i < all.length; i++) expect(/working again/.test(all[i])).not.toBe(/working again/.test(all[i - 1]));
+  });
+
+  it("a same-time check that lost says nothing, whichever way it disagrees", async () => {
+    const saved = (s: "ok" | "problem") => JSON.stringify({ checked_at: new Date(NOW).toISOString(), checks: [
+      { id: "chart_key", state: s, code: s === "ok" ? "" : "key_refused", text: "", since: null, fix: "", link: "" }] });
+    for (const [winner, saidBefore, loser] of [["problem", "key_refused", undefined], ["ok", "ok", json({}, 401)]] as const) {
+      await base.DB.prepare(`DELETE FROM messages`).run();
+      // The loser reads before the winner saves, then finishes with the same timestamp.
+      await base.DB.prepare(`DELETE FROM settings WHERE key = 'health_latest'`).run();
+      const w = world({ price: loser });
+      const late = await health.check(on, NOW, (async (u: string, i: any) => {
+        await setSetting(base, "health_latest", saved(winner));
+        await setSetting(base, "health_said_chart_key", saidBefore);
+        return w.fetcher(u, i);
+      }) as any);
+      expect(by(late, "chart_key").state).toBe(winner);
+      expect(await said()).toEqual([]);
+      expect((await base.DB.prepare(`SELECT value FROM settings WHERE key = 'health_said_chart_key'`).first() as any).value).toBe(saidBefore);
+    }
   });
 
   it("recovers from an unreadable saved result", async () => {
