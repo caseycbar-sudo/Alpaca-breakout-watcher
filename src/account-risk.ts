@@ -6,6 +6,18 @@ const etDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', y
 const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
 const timestamp = (n: unknown): n is number => finite(n) && n > 0 && n <= 8.64e15;
 export const sameRiskDay = (a: unknown, b: unknown): boolean => timestamp(a) && timestamp(b) && etDay.format(a) === etDay.format(b);
+export const observedInRiskDay = (observation: unknown, at: number): observation is number =>
+  timestamp(observation) && observation <= at && sameRiskDay(observation, at);
+const etTime = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/New_York', weekday: 'short', month: 'short', day: 'numeric', year: 'numeric',
+  hour: 'numeric', minute: '2-digit', hour12: true,
+});
+export function formatRiskTime(ms: unknown): string {
+  if (!timestamp(ms)) return 'an unknown time';
+  const parts = etTime.formatToParts(ms);
+  const get = (type: string) => parts.find(p => p.type === type)?.value ?? '';
+  return `${get('weekday')} ${get('month')} ${get('day')}, ${get('year')}, ${get('hour')}:${get('minute')} ${get('dayPeriod')} ET`;
+}
 const zoned = (v: unknown): number | null => {
   if (typeof v !== 'string' || !/[Tt ].*(?:[Zz]|[+-]\d{2}:?\d{2})$/.test(v)) return null;
   const ms = Date.parse(v);
@@ -51,8 +63,9 @@ export type RiskStatus = {
 
 export function accountRisk(snap: RiskSnapshot | null, at: number, dailyLimit: number, exceptions: { level: 'stop' | 'warn'; text: string }[], closed: boolean, pending: boolean, earlier: EarlierBreach | null = null): RiskStatus {
   const observed = timestamp(snap?.observed_at) ? snap.observed_at : null;
-  const fresh = observed !== null && observed <= at && at - observed <= FRESH_MS && sameRiskDay(observed, at);
-  const format = (ms: number | null) => ms === null ? 'an unknown time' : new Date(ms).toISOString();
+  const currentDay = observedInRiskDay(observed, at);
+  const fresh = observed !== null && currentDay && at - observed <= FRESH_MS;
+  const format = formatRiskTime;
   const validLimit = finite(dailyLimit) && dailyLimit > 0;
   const verifiedFacts = !!snap && snap.completeness === 'complete' && finite(snap.cash) && finite(snap.buying_power) && Array.isArray(snap.positions) && Array.isArray(snap.open_orders);
   const quiet = closed && !pending && verifiedFacts && snap!.positions!.length === 0 && snap!.open_orders!.length === 0 && !exceptions.some(e => e.level === 'stop');
@@ -61,13 +74,26 @@ export function accountRisk(snap: RiskSnapshot | null, at: number, dailyLimit: n
   });
   const noPermission = 'Not a live account check or permission to trade.';
   const quietContext = quiet ? ' Last report showed no holdings or open orders; the watcher reported the market closed.' : '';
-  if (snap && validLimit && finite(snap.day_change) && snap.day_change <= -dailyLimit) {
+  if (snap && validLimit && finite(snap.day_change) && snap.day_change <= -dailyLimit && currentDay) {
     return result('daily_limit_reached', 'Daily limit reached', fresh
       ? `Reported down $${Math.abs(snap.day_change).toFixed(2)} at ${format(observed)}, reaching the $${dailyLimit} daily limit. ${noPermission}`
-      : `Last reported breach: down $${Math.abs(snap.day_change).toFixed(2)} at ${format(observed)} against the $${dailyLimit} limit. Historical reading; refresh required to verify current risk. ${noPermission}`, 'attention', !fresh);
+      : `Last reported breach today: down $${Math.abs(snap.day_change).toFixed(2)} at ${format(observed)} against the $${dailyLimit} limit. Historical reading; refresh required to verify current risk. ${noPermission}`, 'attention', !fresh);
   }
-  if (earlier) return result('daily_limit_reached', 'Daily limit reached',
-    `Earlier report from ${earlier.author_name} (${earlier.source}) was down $${Math.abs(earlier.day_change).toFixed(2)} at ${format(earlier.observed_at)} against the $${dailyLimit} limit. ${earlier.same_connection ? (finite(snap?.day_change) ? 'The latest report did not reach the limit; it does not undo the earlier breach.' : 'The latest report omitted daily change.') : 'The account match is unverified.'} Historical reading; refresh required to verify current risk. ${noPermission}`, 'attention', true, earlier.observed_at);
+  if (earlier && observedInRiskDay(earlier.observed_at, at)) return result('daily_limit_reached', 'Daily limit reached',
+    `Earlier report from ${earlier.author_name} (${earlier.source}) was down $${Math.abs(earlier.day_change).toFixed(2)} at ${format(earlier.observed_at)} against the $${dailyLimit} limit. ${earlier.same_connection ? (!currentDay ? 'The latest observation cannot establish today’s risk; it does not undo the earlier breach.' : finite(snap?.day_change) ? 'The latest report did not reach the limit; it does not undo the earlier breach.' : 'The latest report omitted daily change.') : 'The account match is unverified.'} Historical reading; refresh required to verify current risk. ${noPermission}`, 'attention', true, earlier.observed_at);
+  // A daily limit applies only to its Eastern calendar date. A previous
+  // date's breach is evidence for that date, never today's active stop.
+  // A future/invalid observation cannot establish a breach today either.
+  if (snap && validLimit && finite(snap.day_change) && snap.day_change <= -dailyLimit && !currentDay) {
+    const otherStop = exceptions.find(e => e.level === 'stop');
+    const past = observed !== null && observed <= at;
+    const detail = past
+      ? `Previous date's report: down $${Math.abs(snap.day_change).toFixed(2)} at ${format(observed)} against the $${dailyLimit} limit. That was a historical breach, not today's daily limit. Refresh required to verify current risk.`
+      : `Reported down $${Math.abs(snap.day_change).toFixed(2)} at ${format(observed)} but the observation time is unknown or in the future. Today's daily limit status cannot be verified.`;
+    // Keep independent stop warnings visible; never turn a prior-date breach
+    // back into an active stop merely because its historical warning exists.
+    return result('refresh_required', 'Refresh required', `${detail}${otherStop ? ` Other stop warning: ${otherStop.text}` : ''} ${noPermission}`, 'attention', past);
+  }
   const stop = exceptions.find(e => e.level === 'stop');
   if (stop) return result('stop', 'Stop and look', `${stop.text} ${noPermission}`);
   if (!snap) return result('risk_unverified', 'Risk unverified', `No account snapshot has been reported. ${noPermission}`);

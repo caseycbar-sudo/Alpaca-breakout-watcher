@@ -19,7 +19,7 @@ import {
   textOrNull,
 } from "./util";
 
-import { accountRisk, reportedClosed, sameRiskDay, DECISION_FRESH_MINUTES, type RiskSnapshot, type EarlierBreach } from "./account-risk";
+import { accountRisk, reportedClosed, sameRiskDay, observedInRiskDay, formatRiskTime, type RiskSnapshot, type EarlierBreach } from "./account-risk";
 
 export const STALE_AFTER_MINUTES = 120;
 const MAX_MESSAGE = 8000;
@@ -481,9 +481,12 @@ export async function buildBoard(env: Env, at = now()) {
       exceptions.push({ level: "stop", text: "Buying power is higher than cash. That can mean borrowed money is available. Check the account before any new order." });
     }
     if (triggerReached) {
-      // A historical breach remains a stop warning, never a statement about today.
-      const current = snap.observed_at <= at && at - snap.observed_at <= DECISION_FRESH_MINUTES * 60_000 && sameRiskDay(snap.observed_at, at);
-      exceptions.push({ level: "stop", text: `The account was down $${Math.abs(snap.day_change!).toFixed(2)} on the day at the last check, which reaches the $${rules.daily_trigger} daily stop. ${current ? "No new orders today." : "Historical report; refresh required to verify current risk."}` });
+      // Same Eastern date: the reported daily breach stays active even when
+      // stale. Prior-date and invalid/future observations remain visible as
+      // warnings, never as a current-day stop. Other stop flags are unchanged.
+      const current = observedInRiskDay(snap.observed_at, at);
+      const past = Number.isFinite(snap.observed_at) && snap.observed_at <= at && snap.observed_at > 0;
+      exceptions.push({ level: current ? "stop" : "warn", text: `The account was reported down $${Math.abs(snap.day_change!).toFixed(2)} at ${formatRiskTime(snap.observed_at)} against the $${rules.daily_trigger} daily stop. ${current ? "No new orders today." : past ? "Previous-date breach; not today's daily limit. Refresh required." : "Observation time unknown or in the future; refresh required."}` });
     }
     const historicalSymbols = new Set<string>();
     if (positionsOut) {

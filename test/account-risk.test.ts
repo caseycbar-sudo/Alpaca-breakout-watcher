@@ -33,12 +33,30 @@ describe('Job #40 decision-time account status', () => {
     const midnight = Date.parse('2026-12-28T05:00:00Z');
     expect(accountRisk({ ...flat, observed_at: midnight - 1 }, midnight, 20, [], false, false).state).toBe('refresh_required');
   });
-  it('gives a known daily breach priority over omitted data, stale dates and other stop flags', () => {
+  it('gives a same-Eastern-date daily breach priority over omitted data, stale time and other stop flags', () => {
     const breached = { ...flat, day_change: -20, completeness: 'partial', cash:null, open_orders:null };
     expect(risk(breached, true, false, [{ level:'stop',text:'Other stop' }])).toMatchObject({ label:'Daily limit reached', historical:false, emphasis:'attention' });
     expect(risk({ ...breached, observed_at: at - mins(60) })).toMatchObject({ label:'Daily limit reached', historical:true, emphasis:'attention' });
     expect(risk({ ...breached, observed_at: at - mins(60) }).detail).toMatch(/Historical reading; refresh required/);
-    expect(risk({ ...breached, observed_at: at + 1 }).historical).toBe(true);
+    expect(risk({ ...breached, observed_at: at + 1 })).toMatchObject({ state:'refresh_required', historical:false, emphasis:'attention' });
+    expect(risk({ ...breached, observed_at: at + 1 }).detail).toMatch(/time is unknown or in the future/);
+    const earlier = { observed_at: at - mins(1), day_change:-25, source:'SYNTHETIC', author_name:'Grok', same_connection:true };
+    expect(accountRisk({ ...breached, observed_at:at + 1 }, at, 20, [], false, false, earlier)).toMatchObject({ state:'daily_limit_reached', historical:true });
+  });
+  it('reports a Friday loss on Monday as historical refresh required, using readable Eastern time', () => {
+    const friday = Date.parse('2026-12-25T15:30:00Z');
+    const breached = { ...flat, observed_at:friday, day_change:-25 };
+    const result = risk(breached);
+    expect(result).toMatchObject({ state:'refresh_required', label:'Refresh required', historical:true, emphasis:'attention' });
+    expect(result.detail).toContain('$25.00');
+    expect(result.detail).toContain('Fri Dec 25, 2026, 10:30 AM ET');
+    expect(result.detail).toContain("not today's daily limit");
+    expect(result.detail).not.toMatch(/2026-12-25T|No new orders today|Daily limit reached/);
+    const withOtherStop = risk(breached, false, false, [{level:'stop',text:'Independent stop flag'}]);
+    expect(withOtherStop.state).toBe('refresh_required');
+    expect(withOtherStop.detail).toContain('Independent stop flag');
+    expect(risk(flat).detail).toMatch(/Mon Dec 28, 2026, 10:00 AM ET/);
+    expect(risk(flat).detail).not.toContain('2026-12-28T');
   });
   it('retains stop and warn state without replacing unverified risk with a count', () => {
     expect(risk({ ...flat, day_change:null }, false, false, [{level:'stop',text:'Borrowed power'}]).state).toBe('stop');
@@ -112,6 +130,24 @@ describe('canonical board risk status', () => {
     const nextDay = await db.buildBoard(env, seen + 26 * 60 * 60_000);
     expect(nextDay.risk_status.state).toBe('refresh_required');
     expect(nextDay.snapshot?.day_change).toBe(0);
+  });
+  it('does not carry a previous Eastern date’s daily stop into a Monday board, or hide separate stop flags', async () => {
+    const friday = Date.parse('2026-12-25T15:30:00Z');
+    await report({ observed_at: friday, day_change:-25 });
+    const sameDay = await db.buildBoard(env, friday + mins(60));
+    expect(sameDay.risk_status).toMatchObject({ state:'daily_limit_reached', historical:true });
+    expect(sameDay.exceptions.some(e => e.level === 'stop' && e.text.includes('No new orders today'))).toBe(true);
+    let board = await db.buildBoard(env, at);
+    expect(board.risk_status).toMatchObject({ state:'refresh_required', historical:true });
+    expect(board.risk_status.detail).toContain('Fri Dec 25, 2026, 10:30 AM ET');
+    expect(board.snapshot?.daily_trigger_reached).toBe(true); // preserved raw observed evidence
+    expect(board.exceptions.some(e => e.level === 'warn' && e.text.includes('Previous-date breach'))).toBe(true);
+    expect(board.exceptions.some(e => e.level === 'stop' || e.text.includes('No new orders today'))).toBe(false);
+    await report({ observed_at:friday + 1, day_change:-25, cash:10, buying_power:20 });
+    board = await db.buildBoard(env, at);
+    expect(board.risk_status.state).toBe('refresh_required');
+    expect(board.risk_status.detail).toContain('Buying power is higher than cash');
+    expect(board.exceptions.some(e => e.level === 'stop' && e.text.includes('Buying power is higher than cash'))).toBe(true);
   });
   it('uses the stored closure and pending recorded plans before quieting a stale flat snapshot', async () => {
     const seen = Date.now() - mins(8);

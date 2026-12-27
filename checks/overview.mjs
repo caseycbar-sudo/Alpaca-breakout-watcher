@@ -66,8 +66,17 @@ test('quiet closed-flat refresh and historical breach are never green all-clear'
   const breach = render({board:board({risk_status:{state:'daily_limit_reached',label:'Daily limit reached',detail:'Historical reading; refresh required.',emphasis:'attention'}})});
   assert.match(breach, /Daily limit reached/); assert.match(breach, /Historical reading; refresh required/); assert.doesNotMatch(breach, /risk-quiet|v2-alert calm/);
 });
+test('prior-date reported breach remains refresh required while an independent stop is visible', () => {
+  const risk_status = {state:'refresh_required',label:'Refresh required',detail:"Previous date's report: down $25 at Fri Dec 25, 2026, 10:30 AM ET.",emphasis:'attention'};
+  const history = {level:'warn',text:"Previous-date breach; not today's daily limit. Refresh required."};
+  const html = render({board:board({risk_status,exceptions:[history]})});
+  assert.match(html, /data-risk-status="refresh_required"/); assert.match(html, /Fri Dec 25, 2026, 10:30 AM ET/);
+  assert.doesNotMatch(html, /Daily limit reached|No new orders today|Stop and look|v2-alert calm/);
+  const other = render({board:board({risk_status,exceptions:[{level:'stop',text:'Independent stop warning'},history]})});
+  assert.match(other, /data-risk-status="refresh_required"/); assert.match(other, /Stop and look/); assert.match(other, /Independent stop warning/);
+});
 test('fully reported evidence and missing risk contract both fail closed when no flags exist', () => {
-  const verified = render({board:board({risk_status:{state:'no_exception_reported',label:'No risk exception reported',detail:'At 2026-12-28T15:00:00Z. Not permission to trade.',emphasis:'quiet'}})});
+  const verified = render({board:board({risk_status:{state:'no_exception_reported',label:'No risk exception reported',detail:'At Mon Dec 28, 2026, 10:00 AM ET. Not permission to trade.',emphasis:'quiet'}})});
   assert.match(verified, /No risk exception reported/); assert.match(verified, /Not permission to trade/);
   assert.doesNotMatch(verified, /v2-alert calm|Nothing needs you/);
   assert.match(render({board:board()}), /Risk unverified/);
