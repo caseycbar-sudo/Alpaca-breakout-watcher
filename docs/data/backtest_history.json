@@ -1069,5 +1069,20 @@
    "Stop distance: under 0.5%"
   ],
   "run": "study list"
+ },
+ {
+  "generated_at": "2027-01-01T01:55:47.092180+00:00",
+  "tickers": 20,
+  "learning_trades": 973,
+  "learning_avg_r": -0.2086,
+  "portfolio_trades": 0,
+  "portfolio_win_rate": 0.0,
+  "portfolio_avg_r": 0.0,
+  "model_test_auc": 0.646,
+  "promising": [],
+  "avoid": [
+   "Stop distance: under 0.5%"
+  ],
+  "run": "study list"
  }
 ]
